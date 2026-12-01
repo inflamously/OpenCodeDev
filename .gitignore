@@ -1,5 +1,7 @@
 .idea
 .env
+harness/artifacts/*
+!harness/artifacts/.gitkeep
 harness/settings/agents/*
 !harness/settings/agents/.gitkeep
 harness/settings/skills/*
