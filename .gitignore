@@ -1,2 +1,7 @@
 .idea
 .env
+harness/settings/agents/*
+!harness/settings/agents/.gitkeep
+harness/settings/skills/*
+!harness/settings/skills/.gitkeep
+opencode.jsonc
