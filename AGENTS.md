@@ -16,6 +16,13 @@ Notes for coding agents working on this repo. `README.md` is the user's own docu
 
 ```
 .
+├── src/
+│   └── runner/                   # steps of the oc run pipeline
+│       ├── consts.ts             # paths, port, sandbox name
+│       ├── env.ts                # .env loading, required env vars
+│       ├── model.ts              # llama-server start + health check
+│       ├── config.ts             # user config from template
+│       └── sandbox.ts            # sbx create/run
 ├── harness/
 │   ├── settings/                 # mounted read-only at /home/agent/custom-oc
 │   │   ├── AGENTS.md             # global rules
@@ -29,8 +36,10 @@ Notes for coding agents working on this repo. `README.md` is the user's own docu
 ├── .env.example
 ├── opencode.template.jsonc
 ├── package.json
-└── oc.ts
+└── oc.ts                         # entry point: run pipeline only
 ```
+
+`oc.ts` stays at the root as the `bin` entry and only wires the steps together; logic lives in `src/runner/`. Imports between `.ts` files must use the explicit `.ts` extension (Node type stripping does not rewrite specifiers).
 
 ## Sandbox mounts
 
@@ -44,7 +53,7 @@ Notes for coding agents working on this repo. `README.md` is the user's own docu
 ## Config
 
 - `opencode.template.jsonc` (tracked) is the template. `__CUSTOM_OC_CTX__` is replaced with `CUSTOM_OC_LLAMA_CONTEXT` from `.env`.
-- `oc.ts` → `ensureConfig()` creates `harness/settings/opencode.config.jsonc` from the template **only if it does not exist**. It is the user's customizable config: git-ignored and never overwritten. Deleting it regenerates it.
+- `src/runner/config.ts` → `ensureConfig()` creates `harness/settings/opencode.config.jsonc` from the template **only if it does not exist**. It is the user's customizable config: git-ignored and never overwritten. Deleting it regenerates it.
 - `OPENCODE_CONFIG=/home/agent/custom-oc/opencode.config.jsonc`. Do not mount the config as a single file: single-file bind mounts go stale when an editor replaces the file (new inode). Keep it inside the folder-mounted `harness/settings`.
 - Sandbox mounts and env are fixed at `sbx create`. Changing them requires removing and recreating `opencode-<folder>` sandboxes.
 
