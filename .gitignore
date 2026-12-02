@@ -6,6 +6,7 @@ harness/settings/agents/*
 !harness/settings/agents/.gitkeep
 harness/settings/skills/*
 !harness/settings/skills/.gitkeep
-opencode.jsonc
+harness/settings/rules/*
+!harness/settings/rules/.gitkeep
 node_modules
-oc-config.jsonc
+harness/settings/opencode.config.jsonc
