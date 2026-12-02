@@ -12,11 +12,30 @@ Notes for coding agents working on this repo. `README.md` is the user's own docu
 4. On the first run in a folder, creates sandbox `opencode-<folder>` and allows network access to `localhost:8080` only.
 5. Runs `sbx run --name opencode-<folder>`, forwarding extra args.
 
+Subcommands skip all of the above:
+
+- `oc gate <command>`: manage and test the gate rules (see Gate).
+- `oc tui`: terminal UI to check on the harness (see TUI).
+
 ## Layout
 
 ```
 .
 ├── src/
+│   ├── cli/
+│   │   ├── gate/                 # `oc gate`
+│   │   │   ├── index.ts          # dispatch, usage, --agent parsing
+│   │   │   ├── rules.ts          # list, allow|ask|deny, rm
+│   │   │   ├── test.ts           # dry-run a check
+│   │   │   ├── log.ts            # recent decisions
+│   │   │   └── format.ts
+│   │   └── tui/                  # `oc tui`
+│   │       ├── index.ts          # app loop: tabs, keys, frame
+│   │       ├── view.ts           # View interface (one per tab)
+│   │       ├── screen.ts         # ANSI helpers
+│   │       ├── keys.ts
+│   │       └── views/
+│   │           └── permissions.ts
 │   └── runner/                   # steps of the oc run pipeline
 │       ├── consts.ts             # paths, port, sandbox name
 │       ├── env.ts                # .env loading, required env vars
@@ -27,19 +46,30 @@ Notes for coding agents working on this repo. `README.md` is the user's own docu
 │   ├── settings/                 # mounted read-only at /home/agent/custom-oc
 │   │   ├── AGENTS.md             # global rules
 │   │   ├── opencode.config.jsonc # user config (git-ignored, generated once)
+│   │   ├── gates.json            # gate rules (git-ignored, written by `oc gate`)
+│   │   ├── lib/
+│   │   │   └── gate/             # gate engine, shared by plugin, CLI and TUI
+│   │   │       ├── index.ts      # public exports
+│   │   │       ├── types.ts
+│   │   │       ├── paths.ts      # gates.json + gate.log locations
+│   │   │       ├── rules.ts      # load/save gates.json
+│   │   │       ├── match.ts      # wildcard matching
+│   │   │       ├── decide.ts     # deny-by-default decision
+│   │   │       └── log.ts        # decision log
 │   │   ├── agents/               # contents git-ignored
 │   │   ├── rules/                # contents git-ignored
 │   │   ├── skills/               # contents git-ignored
 │   │   ├── commands/
 │   │   └── plugins/
+│   │       └── gate/index.ts     # OpenCode V2 plugin: permission "evaluate" hook
 │   └── artifacts/                # agent output back to the host (read/write)
 ├── .env.example
 ├── opencode.template.jsonc
 ├── package.json
-└── oc.ts                         # entry point: run pipeline only
+└── oc.ts                         # entry point: subcommand dispatch + run pipeline
 ```
 
-`oc.ts` stays at the root as the `bin` entry and only wires the steps together; logic lives in `src/runner/`. Imports between `.ts` files must use the explicit `.ts` extension (Node type stripping does not rewrite specifiers).
+`oc.ts` stays at the root as the `bin` entry and only wires things together; logic lives in `src/runner/` and `src/cli/`. Imports between `.ts` files must use the explicit `.ts` extension (Node type stripping does not rewrite specifiers).
 
 ## Sandbox mounts
 
@@ -64,6 +94,26 @@ OpenCode loads rules from:
 - `harness/settings/AGENTS.md`: global rules for every session.
 - `harness/settings/rules/*.md`: extra rule files (contents git-ignored). Both are listed under `instructions` in the template.
 - `AGENTS.md` in the project folder: picked up by OpenCode automatically. (So this file also applies when `oc` is run inside this repo.)
+
+## Gate
+
+Deny-by-default control over what agents may do, built on OpenCode V2 permissions.
+
+- The config's base permission rule is `* * ask`. OpenCode runs plugin `evaluate` hooks for `allow` and `ask` decisions (a configured `deny` is final and skips hooks), so every check reaches the gate. If the plugin fails to load, everything falls back to asking the user.
+- `harness/settings/plugins/gate/index.ts` registers `ctx.permission.hook("evaluate")` and sets the effect from `decide()`. Errors (e.g. malformed `gates.json`) deny. Denials carry a message the model sees.
+- `harness/settings/lib/gate/` is the single engine: rule loading, matching, decision, logging. It lives under `harness/settings` so the sandbox can import it; the host CLI and TUI import it from there too (via `index.ts`). It must stay dependency-free and use erasable TS only (no enums, namespaces or constructor parameter properties).
+- Rules: `harness/settings/gates.json`, an array of `{ action, resource, effect, agent? }`. Same semantics as OpenCode permissions: whole-value `*`/`?` wildcards, trailing ` *` also matches the bare command, last match wins per resource, any deny across resources denies. No match → deny. Missing file → no rules. Re-read on every check, so `oc gate` edits apply live.
+- Decision log: JSON lines in `harness/artifacts/gate.log` (`/home/agent/artifacts/gate.log` in the sandbox). Paths in `lib/gate/paths.ts` resolve relative to the file so they work on both sides.
+- A gate `allow` overrides OpenCode's own `ask` defaults (e.g. `.env` reads); add explicit deny rules for those.
+
+## TUI
+
+`oc tui` is a dependency-free terminal UI (raw stdin, ANSI, alternate screen). It needs a TTY.
+
+- Each tab is a `View` (`src/cli/tui/view.ts`): `render(width, height)` returns body lines that already fit, `key()` returns whether to redraw, `status()`/`hints` feed the footer, `dispose()` releases watchers. Register new views in the `views` array in `src/cli/tui/index.ts`.
+- Global keys: `1-9`/Tab switch tabs, `q`/Ctrl-C quit. View keys are listed in its `hints`.
+- Permissions view: rules from `gates.json` with the implicit default deny as the last row; watches the file and redraws on change; shows parse errors instead of rules.
+- Color helpers in `screen.ts` reset only their own attribute so they nest inside the inverse selection row; `fit()` works on plain text, so pad/truncate before coloring.
 
 ## Sandbox safety
 

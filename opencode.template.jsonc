@@ -18,5 +18,9 @@
     }
   },
   "instructions": ["/home/agent/custom-oc/AGENTS.md", "/home/agent/custom-oc/rules/*.md"],
-  "skills": ["/home/agent/custom-oc/skills"]
+  "skills": ["/home/agent/custom-oc/skills"],
+  // Base rule "ask" routes every check to the gate plugin (deny by default, see `oc gate`).
+  // If the plugin fails to load, everything falls back to asking you.
+  "permissions": [{ "action": "*", "resource": "*", "effect": "ask" }],
+  "plugins": ["/home/agent/custom-oc/plugins/gate"]
 }

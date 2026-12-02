@@ -10,3 +10,4 @@ harness/settings/rules/*
 !harness/settings/rules/.gitkeep
 node_modules
 harness/settings/opencode.config.jsonc
+harness/settings/gates.json
