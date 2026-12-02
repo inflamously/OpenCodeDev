@@ -54,12 +54,9 @@ function ensureSandbox(): void {
   }
   if (String(ls.stdout).includes(name)) return;
 
-  const config = renderConfig();
-
   const created = sbx([
     "create", "opencode", "--name", name,
-    "-e", "OPENCODE_CONFIG=/home/agent/oc-config.jsonc", ".",
-    `${config}:/home/agent/oc-config.jsonc:ro`,
+    "-e", "OPENCODE_CONFIG=/home/agent/custom-oc/opencode.config.jsonc", ".",
     `${join(settings, "agents")}:/home/agent/.config/opencode/agents:ro`,
     `${settings}:/home/agent/custom-oc:ro`,
     `${artifacts}:/home/agent/artifacts`,
@@ -71,9 +68,13 @@ function ensureSandbox(): void {
 
 // --------------------------------------------------------- functions: utils
 
-/** Render the config template with given env variables and return the output path. */
-function renderConfig(): string {
-  const config = join(root, "oc-config.jsonc");
+/**
+ * Create the user's config from the template on first run; never overwrite it afterwards.
+ * It lives in harness/settings (a folder mount), so host edits reach the sandbox live.
+ */
+function ensureConfig(): void {
+  const config = join(settings, "opencode.config.jsonc");
+  if (existsSync(config)) return;
   writeFileSync(
     config,
     readFileSync(join(root, "opencode.template.jsonc"), "utf8").replaceAll(
@@ -81,7 +82,6 @@ function renderConfig(): string {
       env_flag("CUSTOM_OC_LLAMA_CONTEXT"),
     ),
   );
-  return config;
 }
 
 /** Return a required env var or exit with an error. */
@@ -122,5 +122,6 @@ function sbx(args: string[], inherit = true): ReturnType<typeof spawnSync> {
 const envFile = join(root, ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile); // built-in .env parser (Node >= 20.12)
 await ensureModel();
+ensureConfig();
 ensureSandbox();
 process.exit(sbx(["run", "--name", name, ...process.argv.slice(2)]).status ?? 1);
