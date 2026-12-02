@@ -17,6 +17,6 @@
       }
     }
   },
-  "instructions": ["/home/agent/custom-oc/AGENTS.md"],
+  "instructions": ["/home/agent/custom-oc/AGENTS.md", "/home/agent/custom-oc/rules/*.md"],
   "skills": ["/home/agent/custom-oc/skills"]
 }
