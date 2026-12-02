@@ -8,3 +8,4 @@ harness/settings/skills/*
 !harness/settings/skills/.gitkeep
 opencode.jsonc
 node_modules
+oc-config.jsonc
