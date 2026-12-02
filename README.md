@@ -2,89 +2,44 @@
 
 A custom [OpenCode](https://opencode.ai) harness that runs the agent inside a Docker sandbox (`sbx`) and talks to a local model served by `llama-server`. The sandbox is the wall: the agent only sees the current project folder plus a few read-only config mounts.
 
-## What `oc` does
-
-Run `oc` inside any project folder and it will:
-
-1. **Start the model** – launches `llama-server` on `127.0.0.1:8080` if nothing is listening there yet, then waits until `/health` responds.
-2. **Create the sandbox** – on first run in a folder, creates a sandbox named `opencode-<folder>` with the mounts listed below and allows it network access to `localhost:8080` only.
-3. **Run OpenCode** – starts `sbx run` for that sandbox, passing through any extra arguments.
-
-Later runs in the same folder reuse the existing sandbox.
-
-## Requirements
-
-- Docker with the `sbx` CLI
-- `llama-server` (llama.cpp) on your `PATH`
-- Node.js 22.18+ (runs `oc.ts` directly, no build step)
-
-## Setup
-
-1. Clone the repo.
-2. Create your env file and set the model:
-
-   ```bash
-   cp .env.example .env
-   ```
-
-   | Variable | Meaning |
-   | --- | --- |
-   | `CUSTOM_OC_LLAMA_MODEL` | Hugging Face model reference passed to `llama-server -hf` |
-   | `CUSTOM_OC_LLAMA_CONTEXT` | Context size passed to `llama-server -c` |
-   | `CUSTOM_OC_LLAMA_FLAGS` | Optional extra `llama-server` flags |
-
-3. Install the `oc` command globally (works the same on Windows, macOS and Linux):
-
-   ```bash
-   npm link
-   ```
-
-   The repo path is derived from the script's location, so no editing is needed.
-
 ## Usage
+
+**Requirements:** Docker with the `sbx` CLI, `llama-server` (llama.cpp) on your `PATH`, Node.js 22.18+.
+
+**Setup** (once):
+
+```bash
+cp .env.example .env   # set CUSTOM_OC_LLAMA_MODEL, CUSTOM_OC_LLAMA_CONTEXT, optional CUSTOM_OC_LLAMA_FLAGS
+npm link               # installs the `oc` command globally
+```
+
+**Run** inside any project folder:
 
 ```bash
 cd ~/code/my-project
 oc
 ```
 
-Anything after `oc` is forwarded to `sbx run`.
+This starts the model if needed, creates a sandbox `opencode-<folder>` on first run, and opens OpenCode in it.
 
-To start over with a fresh sandbox, remove `opencode-<folder>` with `sbx` and run `oc` again. This is also needed after changing the mounts, since they are fixed when the sandbox is created.
+**Customize** in `harness/settings/`:
 
-## Layout
+| What | Where |
+| --- | --- |
+| OpenCode config | `opencode.config.jsonc` (created on first run) |
+| Rules for every session | `AGENTS.md`, `rules/*.md` |
+| Agents | `agents/` |
+| Skills | `skills/` |
 
-```
-.
-├── harness/
-│   ├── settings/
-│   │   ├── agents/      # your agent definitions (contents git-ignored)
-│   │   └── skills/      # your skills (contents git-ignored)
-│   └── artifacts/       # files the agent writes back to the host
-├── .env.example
-├── opencode.template.jsonc
-├── package.json
-└── oc.ts
-```
+Rules for a single project go in an `AGENTS.md` in that project's folder.
 
-## Sandbox mounts
+## Hints
 
-| Host | Sandbox | Mode |
-| --- | --- | --- |
-| current folder | workspace | read/write |
-| `opencode.jsonc` | `/home/agent/oc-config.jsonc` | read-only |
-| `harness/settings` | `/home/agent/custom-oc` | read-only |
-| `harness/settings/agents` | `/home/agent/.config/opencode/agents` | read-only |
-| `harness/artifacts` | `/home/agent/artifacts` | read/write |
-
-`OPENCODE_CONFIG` points at the mounted config file, so the agent cannot change its own configuration.
-
-## Agents and skills
-
-The contents of `harness/settings/agents` and `harness/settings/skills` are git-ignored, so personal agents and skills stay out of the repo. A `.gitkeep` in each keeps the empty folders in git.
-
-## Notes
-
-- The port (`8080`) and the `llama-server` flags (`-ngl 99`, flash attention, `q8_0` KV cache) are set in the scripts; edit them there.
-- The bash version writes the server log to `/tmp/llama-server.log`.
-- `llama-server` keeps running after you exit `oc`; stop it yourself when you want the VRAM back.
+- Anything after `oc` is forwarded to `sbx run`.
+- Config and rule changes apply the next time OpenCode starts; no new sandbox needed.
+- Delete `harness/settings/opencode.config.jsonc` to regenerate it from `opencode.template.jsonc`, e.g. after changing the context size.
+- To start over with a fresh sandbox, remove `opencode-<folder>` with `sbx` and run `oc` again.
+- Your config, rules, agents and skills are git-ignored, so they stay out of the repo.
+- Files the agent should hand back to you go to `harness/artifacts/`.
+- `llama-server` keeps running after you exit `oc`; stop it yourself when you want the VRAM back. Its log is `llama-server.log` in your temp folder.
+- The port (`8080`) and default `llama-server` flags are set in `oc.ts`.
