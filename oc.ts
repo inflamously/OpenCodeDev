@@ -2,6 +2,8 @@
 // Cross-platform launcher for the OpenCode sandbox harness.
 // Requires Node >= 22.18 (runs .ts natively). Usage: oc [sbx run args...]
 
+// ---------------------------------------------------------------- imports
+
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -9,37 +11,17 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+// ----------------------------------------------------------------- consts
+
 const root = import.meta.dirname;
 const settings = join(root, "harness", "settings");
 const artifacts = join(root, "harness", "artifacts");
 const port = 8080;
 const name = `opencode-${basename(process.cwd())}`;
 
-function env_flag(key: string): string {
-  const v = process.env[key];
-  if (!v) {
-    console.error(`Missing ${key} (set it in ${join(root, ".env")})`);
-    process.exit(1);
-  }
-  return v;
-}
+// --------------------------------------------------------- functions: core
 
-function llamaRunning(): Promise<boolean> {
-  return new Promise((resolve) => {
-    const s = connect({ port, host: "127.0.0.1" });
-    s.once("connect", () => (s.destroy(), resolve(true)));
-    s.once("error", () => resolve(false));
-  });
-}
-
-async function healthy(): Promise<boolean> {
-  try {
-    return (await fetch(`http://127.0.0.1:${port}/health`)).ok;
-  } catch {
-    return false;
-  }
-}
-
+/** Start llama-server in the background if needed and wait until it is healthy. */
 async function ensureModel(): Promise<void> {
   if (await llamaRunning()) return;
 
@@ -63,10 +45,7 @@ async function ensureModel(): Promise<void> {
   while (!(await healthy())) await sleep(2000);
 }
 
-function sbx(args: string[], inherit = true): ReturnType<typeof spawnSync> {
-  return spawnSync("sbx", args, { stdio: inherit ? "inherit" : ["inherit", "pipe", "inherit"], encoding: "utf8" });
-}
-
+/** Create the sbx sandbox and allow the model port if it does not exist yet. */
 function ensureSandbox(): void {
   const ls = sbx(["ls"], false);
   if (ls.error) {
@@ -75,15 +54,7 @@ function ensureSandbox(): void {
   }
   if (String(ls.stdout).includes(name)) return;
 
-  // Render the config template with the context size
-  const config = join(root, "oc-config.jsonc");
-  writeFileSync(
-    config,
-    readFileSync(join(root, "opencode.template.jsonc"), "utf8").replaceAll(
-      "__CUSTOM_OC_CTX__",
-      env_flag("CUSTOM_OC_LLAMA_CONTEXT"),
-    ),
-  );
+  const config = renderConfig();
 
   const created = sbx([
     "create", "opencode", "--name", name,
@@ -97,6 +68,56 @@ function ensureSandbox(): void {
 
   sbx(["policy", "allow", "network", "--sandbox", name, `localhost:${port}`]);
 }
+
+// --------------------------------------------------------- functions: utils
+
+/** Render the config template with given env variables and return the output path. */
+function renderConfig(): string {
+  const config = join(root, "oc-config.jsonc");
+  writeFileSync(
+    config,
+    readFileSync(join(root, "opencode.template.jsonc"), "utf8").replaceAll(
+      "__CUSTOM_OC_CTX__",
+      env_flag("CUSTOM_OC_LLAMA_CONTEXT"),
+    ),
+  );
+  return config;
+}
+
+/** Return a required env var or exit with an error. */
+function env_flag(key: string): string {
+  const v = process.env[key];
+  if (!v) {
+    console.error(`Missing ${key} (set it in ${join(root, ".env")})`);
+    process.exit(1);
+  }
+  return v;
+}
+
+/** Resolve true if something accepts TCP connections on the llama port. */
+function llamaRunning(): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = connect({ port, host: "127.0.0.1" });
+    s.once("connect", () => (s.destroy(), resolve(true)));
+    s.once("error", () => resolve(false));
+  });
+}
+
+/** Resolve true if llama-server's /health endpoint reports ok. */
+async function healthy(): Promise<boolean> {
+  try {
+    return (await fetch(`http://127.0.0.1:${port}/health`)).ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Run the sbx CLI synchronously, inheriting stdio unless `inherit` is false. */
+function sbx(args: string[], inherit = true): ReturnType<typeof spawnSync> {
+  return spawnSync("sbx", args, { stdio: inherit ? "inherit" : ["inherit", "pipe", "inherit"], encoding: "utf8" });
+}
+
+// ------------------------------------------------------------------- main
 
 const envFile = join(root, ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile); // built-in .env parser (Node >= 20.12)
