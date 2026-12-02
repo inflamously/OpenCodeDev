@@ -1,0 +1,14 @@
+{
+  "name": "opencode-dev",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "oc": "oc.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11"
+  }
+}

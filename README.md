@@ -16,8 +16,7 @@ Later runs in the same folder reuse the existing sandbox.
 
 - Docker with the `sbx` CLI
 - `llama-server` (llama.cpp) on your `PATH`
-- PowerShell (Windows) or bash (Linux, macOS, WSL)
-- `curl` for the bash version
+- Node.js 22.18+ (runs `oc.ts` directly, no build step)
 
 ## Setup
 
@@ -32,25 +31,15 @@ Later runs in the same folder reuse the existing sandbox.
    | --- | --- |
    | `CUSTOM_OC_LLAMA_MODEL` | Hugging Face model reference passed to `llama-server -hf` |
    | `CUSTOM_OC_LLAMA_CONTEXT` | Context size passed to `llama-server -c` |
+   | `CUSTOM_OC_LLAMA_FLAGS` | Optional extra `llama-server` flags |
 
-3. If you don't have an `opencode.jsonc` yet, copy `opencode.jsonc.example` to `opencode.jsonc` and adjust it. The model is served under the alias `qwen3.8`.
-4. Load the `oc` function in your shell:
-
-   **PowerShell** – add to your `$PROFILE`:
-
-   ```powershell
-   . I:\Programming\OpenCodeDev\oc.ps1
-   ```
-
-   `oc.ps1` has the repo path hardcoded in `$root`; change it if you cloned somewhere else.
-
-   **bash** – add to your `~/.bashrc`:
+3. Install the `oc` command globally (works the same on Windows, macOS and Linux):
 
    ```bash
-   source /path/to/OpenCodeDev/oc.sh
+   npm link
    ```
 
-   `oc.sh` finds the repo from its own location. Under Git Bash on Windows, set `MSYS_NO_PATHCONV=1` so container paths aren't rewritten.
+   The repo path is derived from the script's location, so no editing is needed.
 
 ## Usage
 
@@ -73,10 +62,9 @@ To start over with a fresh sandbox, remove `opencode-<folder>` with `sbx` and ru
 │   │   └── skills/      # your skills (contents git-ignored)
 │   └── artifacts/       # files the agent writes back to the host
 ├── .env.example
-├── opencode.jsonc.example
-├── opencode.jsonc
-├── oc.ps1
-└── oc.sh
+├── opencode.template.jsonc
+├── package.json
+└── oc.ts
 ```
 
 ## Sandbox mounts

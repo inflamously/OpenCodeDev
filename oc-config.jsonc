@@ -1,6 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "llamacpp/qwen3.8-27b",
+  "model": "llamacpp/local",
   "providers": {
     "llamacpp": {
       "name": "llama.cpp",
@@ -9,13 +9,14 @@
         "baseURL": "http://host.docker.internal:8080/v1"
       },
       "models": {
-        "qwen3.8-27b": {
-          "name": "qwen3.8-27b",
+        "local": {
+          "name": "local",
           "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
           "limit": { "context": 65536, "output": 8192 }
         }
       }
     }
   },
+  "instructions": ["/home/agent/custom-oc/AGENTS.md"],
   "skills": ["/home/agent/custom-oc/skills"]
 }
