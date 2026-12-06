@@ -7,7 +7,7 @@ Notes for coding agents working on this repo. `README.md` is the user's own docu
 `oc.ts` runs with Node 22.18+ (native TypeScript, no build step) and is installed with `npm link`. On each run it:
 
 1. Loads `.env` from the repo root.
-2. Starts `llama-server` on `127.0.0.1:8080` if nothing is listening there, then polls `/health`. Its log goes to `<tmpdir>/llama-server.log`.
+2. Starts `llama-server` on `127.0.0.1:8080` if nothing is listening there, then polls `/health`. Its output goes to `llama-server.log` in the repo root (git-ignored); while waiting, `oc` prints new log lines and exits if llama-server dies before it is healthy.
 3. Creates the config if missing (see below).
 4. On the first run in a folder, creates sandbox `opencode-<folder>` and allows network access to `localhost:8080` only.
 5. Runs `sbx run --name opencode-<folder>`, forwarding extra args.
