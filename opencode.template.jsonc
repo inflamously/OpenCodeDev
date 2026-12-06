@@ -12,7 +12,7 @@
         "local": {
           "name": "local",
           "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
-          "limit": { "context": __CUSTOM_OC_CTX__, "output": 8192 }
+          "limit": { "context": __CUSTOM_OC_INPUT_CTX__, "output": __CUSTOM_OC_OUTPUT_CTX__ }
         }
       }
     }

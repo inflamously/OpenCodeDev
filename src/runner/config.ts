@@ -1,22 +1,42 @@
 // User config generation from opencode.template.jsonc.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { root, settings } from "./consts.ts";
-import { env_flag } from "./env.ts";
+import {existsSync, readdirSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {join} from "node:path";
+import {envKeys, root, settings, templateKeys} from "./consts.ts";
+import {env_flag} from "./env.ts";
+import {createHash} from "node:crypto";
 
 /**
  * Create the user's config from the template on first run; never overwrite it afterwards.
  * It lives in harness/settings (a folder mount), so host edits reach the sandbox live.
  */
 export function ensureConfig(): void {
-  const config = join(settings, "opencode.config.jsonc");
-  if (existsSync(config)) return;
-  writeFileSync(
-    config,
-    readFileSync(join(root, "opencode.template.jsonc"), "utf8").replaceAll(
-      "__CUSTOM_OC_CTX__",
-      env_flag("CUSTOM_OC_LLAMA_CONTEXT"),
-    ),
-  );
+    const templateFilepath = join(root, "opencode.template.jsonc")
+    const templateData = readFileSync(templateFilepath, "utf8")
+    const templateHash = createHash("sha256").update(templateData).digest("hex")
+    const templateHashFilepath = join(root, `${templateHash}.opencode.template.jsonc`)
+
+    try {
+        readFileSync(templateHashFilepath, "utf8")
+    } catch (e) {
+        // Delete unused template file copies.
+        readdirSync(root)
+            .filter((f) => f.endsWith(".opencode.template.jsonc"))
+            .forEach(cfg => rmSync(join(root, cfg), {force: true}))
+        writeFileSync(templateHashFilepath, "", "utf8")
+        console.warn("opencode.config.jsonc is outdated.")
+    }
+
+    const configFilepath = join(settings, "opencode.config.jsonc");
+    if (existsSync(configFilepath)) return;
+
+    writeFileSync(
+        configFilepath,
+        templateData.replaceAll(
+            templateKeys.inputContext,
+            env_flag(envKeys.inputContext),
+        ).replaceAll(templateKeys.outputContext,
+            env_flag(envKeys.outputContext),
+        ),
+    );
 }

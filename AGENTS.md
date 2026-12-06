@@ -82,7 +82,7 @@ Subcommands skip all of the above:
 
 ## Config
 
-- `opencode.template.jsonc` (tracked) is the template. `__CUSTOM_OC_CTX__` is replaced with `CUSTOM_OC_LLAMA_CONTEXT` from `.env`.
+- `opencode.template.jsonc` (tracked) is the template. `__CUSTOM_OC_INPUT_CTX__` / `__CUSTOM_OC_OUTPUT_CTX__` are replaced with `CUSTOM_OC_LLAMA_INPUT_CONTEXT` / `CUSTOM_OC_LLAMA_OUTPUT_CONTEXT` from `.env`. Placeholder and key names live in `templateKeys` / `envKeys` in `src/runner/consts.ts`.
 - `src/runner/config.ts` → `ensureConfig()` creates `harness/settings/opencode.config.jsonc` from the template **only if it does not exist**. It is the user's customizable config: git-ignored and never overwritten. Deleting it regenerates it.
 - `OPENCODE_CONFIG=/home/agent/custom-oc/opencode.config.jsonc`. Do not mount the config as a single file: single-file bind mounts go stale when an editor replaces the file (new inode). Keep it inside the folder-mounted `harness/settings`.
 - Sandbox mounts and env are fixed at `sbx create`. Changing them requires removing and recreating `opencode-<folder>` sandboxes.

@@ -11,3 +11,6 @@ harness/settings/rules/*
 node_modules
 harness/settings/opencode.config.jsonc
 harness/settings/gates.json
+.claude/settings.local.json
+.claude/hooks/hint-mode.sh
+*.opencode.template.jsonc
