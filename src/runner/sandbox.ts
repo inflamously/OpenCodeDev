@@ -1,36 +1,60 @@
 // sbx sandbox: create it on first run and launch it.
 
-import { spawnSync } from "node:child_process";
-import { join } from "node:path";
-import { artifacts, name, port, settings } from "./consts.ts";
+import {spawnSync} from "node:child_process";
+import {join} from "node:path";
+import {artifacts, name, port, settings} from "./consts.ts";
+import type {OcProcessInstance} from "./model.ts";
+
+function testSbxInstance() {
+    const ls = spawnSync("sbx", ["ls"], {
+        stdio: ["inherit", "pipe", "inherit"],
+    })
+
+    if (ls.error) {
+        console.error(`Failed to run sbx: ${ls.error.message}`);
+        process.exit(1);
+    }
+
+    return String(ls.stdout).includes(name);
+}
 
 /** Create the sbx sandbox and allow the model port if it does not exist yet. */
 export function ensureSandbox(): void {
-  const ls = sbx(["ls"], false);
-  if (ls.error) {
-    console.error(`Failed to run sbx: ${ls.error.message}`);
-    process.exit(1);
-  }
-  if (String(ls.stdout).includes(name)) return;
+    if (!testSbxInstance()) {
+        const created = sbx(buildSbxArgs());
+        if (created.kind === 'sync' && created.status !== 0) process.exit(created.status);
 
-  const created = sbx([
-    "create", "opencode", "--name", name,
-    "-e", "OPENCODE_CONFIG=/home/agent/custom-oc/opencode.config.jsonc", ".",
-    `${join(settings, "agents")}:/home/agent/.config/opencode/agents:ro`,
-    `${settings}:/home/agent/custom-oc:ro`,
-    `${artifacts}:/home/agent/artifacts`,
-  ]);
-  if (created.status !== 0) process.exit(created.status ?? 1);
-
-  sbx(["policy", "allow", "network", "--sandbox", name, `localhost:${port}`]);
+        sbx(["policy", "allow", "network", "--sandbox", name, `localhost:${port}`]);
+    }
 }
 
-/** Run the sandbox with extra `sbx run` args and return its exit code. */
-export function runSandbox(args: string[]): number {
-  return sbx(["run", "--name", name, ...args]).status ?? 1;
+/** Run the sandbox with extra `sbx run` args; the result's status is its exit code. */
+export function runSandbox(args: string[]) {
+    return sbx(["run", "--name", name, ...args]);
+}
+
+function buildSbxArgs() {
+    return [
+        "create", "opencode", "--name", name,
+        "-e", "OPENCODE_CONFIG=/home/agent/custom-oc/opencode.config.jsonc", ".",
+        `${join(settings, "agents")}:/home/agent/.config/opencode/agents:ro`,
+        `${settings}:/home/agent/custom-oc:ro`,
+        `${artifacts}:/home/agent/artifacts`,
+    ]
 }
 
 /** Run the sbx CLI synchronously, inheriting stdio unless `inherit` is false. */
-function sbx(args: string[], inherit = true): ReturnType<typeof spawnSync> {
-  return spawnSync("sbx", args, { stdio: inherit ? "inherit" : ["inherit", "pipe", "inherit"], encoding: "utf8" });
+function sbx(args: string[], inherit = true): OcProcessInstance {
+    const process = spawnSync(
+        "sbx",
+        args,
+        {stdio: inherit ? "inherit" : ["inherit", "pipe", "inherit"], encoding: "utf8"}
+    );
+
+    return {
+        kind: 'sync',
+        process,
+        pid: process.pid,
+        status: process.status ?? 1
+    }
 }

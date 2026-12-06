@@ -39,7 +39,8 @@ Subcommands skip all of the above:
 │   └── runner/                   # steps of the oc run pipeline
 │       ├── consts.ts             # paths, port, sandbox name
 │       ├── env.ts                # .env loading, required env vars
-│       ├── model.ts              # llama-server start + health check
+│       ├── llama.ts              # llama-server start + health check
+│       ├── model.ts              # shared process result type
 │       ├── config.ts             # user config from template
 │       └── sandbox.ts            # sbx create/run
 ├── harness/
