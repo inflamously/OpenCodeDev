@@ -12,6 +12,8 @@ Notes for coding agents working on this repo. `README.md` is the user's own docu
 4. On the first run in a folder, creates sandbox `opencode-<folder>` and allows network access to `localhost:8080` only.
 5. Runs `sbx run --name opencode-<folder>`, forwarding extra args.
 
+`oc -p "<prompt>" [opencode run flags...]` does the same, but runs `sbx run --name opencode-<folder> -- run <prompt> ...` (`promptArgs()` in `src/runner/sandbox.ts`): `sbx` passes everything after `--` to the agent, and `opencode run` answers without the TUI. Hand-off flow: Claude Code writes a plan to `harness/artifacts/plans/<name>.md`, then `oc -p "Follow the plan in /home/agent/artifacts/plans/<name>.md"`. The example gate rules allow `external_directory` for that folder only. Headless runs cannot answer `ask`, so automated rules should only allow or deny.
+
 Subcommands skip all of the above:
 
 - `oc gate <command>`: manage and test the gate rules (see Gate).
@@ -48,15 +50,13 @@ Subcommands skip all of the above:
 │   │   ├── AGENTS.md             # global rules
 │   │   ├── opencode.config.jsonc # user config (git-ignored, generated once)
 │   │   ├── gates.json            # gate rules (git-ignored, written by `oc gate`)
+│   │   ├── gates.example.json    # safe read-only rules to copy to gates.json
+│   │   ├── gate.md               # gate rules explained for humans
 │   │   ├── lib/
 │   │   │   └── gate/             # gate engine, shared by plugin, CLI and TUI
-│   │   │       ├── index.ts      # public exports
-│   │   │       ├── types.ts
-│   │   │       ├── paths.ts      # gates.json + gate.log locations
-│   │   │       ├── rules.ts      # load/save gates.json
-│   │   │       ├── match.ts      # wildcard matching
-│   │   │       ├── decide.ts     # deny-by-default decision
-│   │   │       └── log.ts        # decision log
+│   │   │       ├── index.ts      # public API + file I/O: paths, gates.json, decision log
+│   │   │       ├── engine.ts     # pure logic: types, wildcard matching, decision
+│   │   │       └── engine.spec.ts # node:test specs, run with `npm test`
 │   │   ├── agents/               # contents git-ignored
 │   │   ├── rules/                # contents git-ignored
 │   │   ├── skills/               # contents git-ignored
@@ -103,8 +103,8 @@ Deny-by-default control over what agents may do, built on OpenCode V2 permission
 - The config's base permission rule is `* * ask`. OpenCode runs plugin `evaluate` hooks for `allow` and `ask` decisions (a configured `deny` is final and skips hooks), so every check reaches the gate. If the plugin fails to load, everything falls back to asking the user.
 - `harness/settings/plugins/gate/index.ts` registers `ctx.permission.hook("evaluate")` and sets the effect from `decide()`. Errors (e.g. malformed `gates.json`) deny. Denials carry a message the model sees.
 - `harness/settings/lib/gate/` is the single engine: rule loading, matching, decision, logging. It lives under `harness/settings` so the sandbox can import it; the host CLI and TUI import it from there too (via `index.ts`). It must stay dependency-free and use erasable TS only (no enums, namespaces or constructor parameter properties).
-- Rules: `harness/settings/gates.json`, an array of `{ action, resource, effect, agent? }`. Same semantics as OpenCode permissions: whole-value `*`/`?` wildcards, trailing ` *` also matches the bare command, last match wins per resource, any deny across resources denies. No match → deny. Missing file → no rules. Re-read on every check, so `oc gate` edits apply live.
-- Decision log: JSON lines in `harness/artifacts/gate.log` (`/home/agent/artifacts/gate.log` in the sandbox). Paths in `lib/gate/paths.ts` resolve relative to the file so they work on both sides.
+- Rules: `harness/settings/gates.json` (git-ignored; `gates.example.json` is a tracked read-only starting point), an array of `{ action, resource, effect, agent? }`. Same semantics as OpenCode permissions: whole-value `*`/`?` wildcards, trailing ` *` also matches the bare command, last match wins per resource, any deny across resources denies. No match → deny. Missing file → no rules. Re-read on every check, so `oc gate` edits apply live.
+- Decision log: JSON lines in `harness/artifacts/gate.log` (`/home/agent/artifacts/gate.log` in the sandbox). Paths in `lib/gate/index.ts` resolve relative to the file so they work on both sides.
 - A gate `allow` overrides OpenCode's own `ask` defaults (e.g. `.env` reads); add explicit deny rules for those.
 
 ## TUI

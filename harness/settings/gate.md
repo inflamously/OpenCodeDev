@@ -59,8 +59,9 @@ Examples (all with the `s` flag):
 | Allowed | Denied |
 | --- | --- |
 | Read files, `glob`, `grep`, ask the user questions | Edit or write files |
+| Read plans in `/home/agent/artifacts/plans/` (for `oc -p`) | Anything else outside the workspace |
 | Shell: `pwd`, `ls` | Any other shell command, including `cat`, `head`, `wc`, `rg` (use the `read` and `grep` tools) |
-| Shell: `git status`, `git diff`, `git log`, `git show`, bare `git branch` | Web access, subagents, skills, directories outside the workspace |
+| Shell: `git status`, `git diff`, `git log`, `git show`, bare `git branch` | Web access, subagents, skills |
 | | Shell commands containing a newline or `;` `&` `\|` `>` `<` `` ` `` `$` `'` `"` `\` |
 | | Shell commands containing `--output`, `--ext-diff` or `--no-index` |
 | | Anything touching `.env`, `*.pem`, `*.key`, SSH keys, `*credentials*`, `*secret*` |

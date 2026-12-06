@@ -8,6 +8,9 @@
   "bin": {
     "oc": "oc.ts"
   },
+  "scripts": {
+    "test": "node --test \"harness/settings/lib/gate/*.spec.ts\""
+  },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2"

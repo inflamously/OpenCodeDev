@@ -33,6 +33,19 @@ export function runSandbox(args: string[]) {
     return sbx(["run", "--name", name, ...args]);
 }
 
+/**
+ * `oc -p <prompt> [opencode run flags...]`: map to `sbx run ... -- run <prompt> ...` so OpenCode
+ * answers without the TUI. Returns undefined when the args are not a prompt run.
+ */
+export function promptArgs(args: string[]): string[] | undefined {
+    if (args[0] !== "-p" && args[0] !== "--prompt") return undefined;
+    if (!args[1]) {
+        console.error('Usage: oc -p "<prompt>" [opencode run flags...]');
+        process.exit(1);
+    }
+    return ["--", "run", ...args.slice(1)];
+}
+
 function buildSbxArgs() {
     return [
         "create", "opencode", "--name", name,
