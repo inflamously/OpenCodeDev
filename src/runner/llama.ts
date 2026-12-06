@@ -6,14 +6,14 @@ import {connect} from "node:net";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
-import {envKeys, port} from "./consts.ts";
+import {envKeys, port, root} from "./consts.ts";
 import {env_flag} from "./env.ts";
 
 /** Start llama-server in the background if needed and wait until it is healthy. */
 export async function ensureModel(): Promise<void> {
     if (await llamaRunning()) return;
 
-    const log = openSync(join(tmpdir(), "llama-server.log"), "a");
+    const log = openSync(join(root, "llama-server.log"), "a");
     const args = [
         "-hf", env_flag(envKeys.model),
         "-c", env_flag(envKeys.inputContext),
@@ -24,7 +24,11 @@ export async function ensureModel(): Promise<void> {
             .split(/\s+/)
             .filter(x => x && x.length > 0),
     ];
-    spawn("llama-server", args, {detached: true, stdio: ["ignore", log, log], windowsHide: true})
+    spawn("llama-server", args, {
+        detached: true,
+        stdio: ["ignore", log, log],
+        windowsHide: true
+    })
         .on("error", (e) => {
             console.error(`Failed to start llama-server: ${e.message}`);
             process.exit(1);
@@ -39,7 +43,10 @@ export async function ensureModel(): Promise<void> {
 function llamaRunning(): Promise<boolean> {
     return new Promise((resolve) => {
         const s = connect({port, host: "127.0.0.1"});
-        s.once("connect", () => (s.destroy(), resolve(true)));
+        s.once("connect", () => {
+            s.destroy()
+            resolve(true)
+        });
         s.once("error", () => resolve(false));
     });
 }

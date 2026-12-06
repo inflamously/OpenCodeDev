@@ -14,3 +14,4 @@ harness/settings/gates.json
 .claude/settings.local.json
 .claude/hooks/hint-mode.sh
 *.opencode.template.jsonc
+llama-server.log

@@ -16,6 +16,8 @@ export function ensureConfig(): void {
     const templateHash = createHash("sha256").update(templateData).digest("hex")
     const templateHashFilepath = join(root, `${templateHash}.opencode.template.jsonc`)
 
+    console.log("template config check")
+
     try {
         readFileSync(templateHashFilepath, "utf8")
     } catch (e) {

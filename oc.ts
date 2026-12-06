@@ -6,7 +6,7 @@ import { gate } from "./src/cli/gate/index.ts";
 import { tui } from "./src/cli/tui/index.ts";
 import { ensureConfig } from "./src/runner/config.ts";
 import { loadEnv } from "./src/runner/env.ts";
-import { ensureModel } from "./src/runner/model.ts";
+import { ensureModel } from "./src/runner/llama.ts";
 import { ensureSandbox, runSandbox } from "./src/runner/sandbox.ts";
 
 const args = process.argv.slice(2);
