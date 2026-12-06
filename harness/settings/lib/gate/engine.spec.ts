@@ -1,0 +1,160 @@
+// Tests for the pure gate engine. Run with `npm test` (node:test, no dependencies).
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { decide, type Effect, isEffect, type Rule } from "./engine.ts";
+
+const allow = (action: string, resource: string, agent?: string): Rule =>
+  agent === undefined ? { action, resource, effect: "allow" } : { action, resource, effect: "allow", agent };
+const deny = (action: string, resource: string): Rule => ({ action, resource, effect: "deny" });
+const ask = (action: string, resource: string): Rule => ({ action, resource, effect: "ask" });
+
+/** Effect for a single-resource check. */
+function effect(rules: Rule[], action: string, resource: string, agent?: string): Effect {
+  return decide(rules, agent === undefined ? { action, resources: [resource] } : { agent, action, resources: [resource] }).effect;
+}
+
+describe("isEffect", () => {
+  it("accepts the three effects", () => {
+    for (const e of ["allow", "ask", "deny"]) assert.equal(isEffect(e), true);
+  });
+
+  it("rejects anything else", () => {
+    for (const e of ["Allow", "", "*", undefined, null, 1]) assert.equal(isEffect(e), false);
+  });
+});
+
+describe("decide: default deny", () => {
+  it("denies with no rules", () => {
+    assert.deepEqual(decide([], { action: "read", resources: ["a.ts"] }), {
+      effect: "deny",
+      verdicts: [{ resource: "a.ts", effect: "deny" }],
+    });
+  });
+
+  it("denies when no rule matches", () => {
+    assert.equal(effect([allow("read", "*")], "edit", "a.ts"), "deny");
+  });
+
+  it("checks resource * when the check has no resources", () => {
+    const { verdicts } = decide([allow("question", "*")], { action: "question", resources: [] });
+    assert.deepEqual(verdicts, [{ resource: "*", effect: "allow", rule: 0 }]);
+  });
+});
+
+describe("decide: wildcards", () => {
+  it("matches the whole value, not a substring", () => {
+    const rules = [allow("read", "src/*")];
+    assert.equal(effect(rules, "read", "src/a.ts"), "allow");
+    assert.equal(effect(rules, "read", "x/src/a.ts"), "deny");
+    assert.equal(effect([allow("re", "*")], "read", "a"), "deny");
+  });
+
+  it("lets * cross / and match the empty string", () => {
+    assert.equal(effect([allow("read", "src/*")], "read", "src/a/b/c.ts"), "allow");
+    assert.equal(effect([allow("read", "src/*")], "read", "src/"), "allow");
+  });
+
+  it("lets ? match exactly one character", () => {
+    const rules = [allow("read", "a?.ts")];
+    assert.equal(effect(rules, "read", "ab.ts"), "allow");
+    assert.equal(effect(rules, "read", "a.ts"), "deny");
+    assert.equal(effect(rules, "read", "abc.ts"), "deny");
+  });
+
+  it("treats regex characters literally", () => {
+    const rules = [allow("read", "a.ts"), allow("shell", "echo $(x) [y] {z} a+b ^c | d \\e")];
+    assert.equal(effect(rules, "read", "a.ts"), "allow");
+    assert.equal(effect(rules, "read", "aXts"), "deny");
+    assert.equal(effect(rules, "shell", "echo $(x) [y] {z} a+b ^c | d \\e"), "allow");
+  });
+
+  it("matches across newlines", () => {
+    assert.equal(effect([deny("shell", "*rm*")], "shell", "echo\nrm x"), "deny");
+    assert.equal(effect([allow("shell", "echo *")], "shell", "echo a\nb"), "allow");
+  });
+});
+
+describe("decide: trailing ' *'", () => {
+  const rules = [allow("shell", "git status *")];
+
+  it("matches the bare command", () => {
+    assert.equal(effect(rules, "shell", "git status"), "allow");
+  });
+
+  it("matches the command with arguments", () => {
+    assert.equal(effect(rules, "shell", "git status --short"), "allow");
+  });
+
+  it("needs a space before the arguments", () => {
+    assert.equal(effect(rules, "shell", "git statusx"), "deny");
+    assert.equal(effect([allow("shell", "ls *")], "shell", "ls;rm x"), "deny");
+  });
+
+  it("does not apply to a * without a space", () => {
+    assert.equal(effect([allow("shell", "ls*")], "shell", "lsblk"), "allow");
+  });
+});
+
+describe("decide: rule order", () => {
+  it("lets the last matching rule win", () => {
+    assert.equal(effect([allow("read", "*"), deny("read", ".env")], "read", ".env"), "deny");
+    assert.equal(effect([deny("read", ".env"), allow("read", "*")], "read", ".env"), "allow");
+  });
+
+  it("reports the index of the winning rule", () => {
+    const rules = [allow("read", "*"), deny("edit", "*"), deny("read", ".env")];
+    assert.deepEqual(decide(rules, { action: "read", resources: ["a.ts", ".env"] }).verdicts, [
+      { resource: "a.ts", effect: "allow", rule: 0 },
+      { resource: ".env", effect: "deny", rule: 2 },
+    ]);
+  });
+
+  it("matches the action with wildcards too", () => {
+    assert.equal(effect([deny("*", "*.pem"), allow("read", "*")], "read", "k.pem"), "allow");
+    assert.equal(effect([allow("read", "*"), deny("*", "*.pem")], "read", "k.pem"), "deny");
+  });
+});
+
+describe("decide: several resources", () => {
+  const rules = [allow("shell", "*"), ask("shell", "git push *"), deny("shell", "rm *")];
+  const check = (...resources: string[]) => decide(rules, { action: "shell", resources }).effect;
+
+  it("allows when every resource is allowed", () => {
+    assert.equal(check("ls", "pwd"), "allow");
+  });
+
+  it("asks when any resource asks and none denies", () => {
+    assert.equal(check("ls", "git push origin"), "ask");
+  });
+
+  it("denies when any resource denies", () => {
+    assert.equal(check("ls", "git push", "rm x"), "deny");
+  });
+
+  it("denies when any resource has no matching rule", () => {
+    assert.equal(decide([allow("shell", "ls *")], { action: "shell", resources: ["ls", "rm x"] }).effect, "deny");
+  });
+});
+
+describe("decide: agents", () => {
+  const rules = [allow("edit", "*", "build")];
+
+  it("applies a rule with an agent only to that agent", () => {
+    assert.equal(effect(rules, "edit", "a.ts", "build"), "allow");
+    assert.equal(effect(rules, "edit", "a.ts", "plan"), "deny");
+  });
+
+  it("skips agent rules when the check has no agent", () => {
+    assert.equal(effect(rules, "edit", "a.ts"), "deny");
+  });
+
+  it("supports wildcards in the agent", () => {
+    assert.equal(effect([allow("edit", "*", "build*")], "edit", "a.ts", "build-fast"), "allow");
+  });
+
+  it("applies a rule without an agent to every agent", () => {
+    assert.equal(effect([allow("read", "*")], "read", "a.ts", "plan"), "allow");
+    assert.equal(effect([allow("read", "*")], "read", "a.ts"), "allow");
+  });
+});
