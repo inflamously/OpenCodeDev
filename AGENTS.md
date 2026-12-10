@@ -80,6 +80,9 @@ Subcommands skip all of the above:
 | `harness/settings` | `/home/agent/custom-oc` | read-only |
 | `harness/settings/agents` | `/home/agent/.config/opencode/agents` | read-only |
 | `harness/artifacts` | `/home/agent/artifacts` | read/write |
+| current folder's `.git` | same path inside the workspace (`I:\a\.git` → `/i/a/.git`) | read-only |
+
+The `.git` mount sits on top of the read/write workspace (`gitMountArgs()` in `src/runner/sandbox.ts`). Git commands that read (log, diff, status) still work; any write to `.git` fails, also from code the agent runs, so it cannot plant hooks or change config. It is skipped with a warning when `.git` is missing or is a file (worktree). Sandboxes created before this mount must be recreated.
 
 ## Config
 
