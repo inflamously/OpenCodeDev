@@ -15,3 +15,4 @@ harness/settings/gates.json
 .claude/hooks/hint-mode.sh
 *.opencode.template.jsonc
 llama-server.log
+.bubble-tracks
