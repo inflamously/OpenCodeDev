@@ -32,12 +32,10 @@ rule can limit it: only the sandbox does (see Threat model in `gate.md`).
 ## Risks
 
 What can go wrong once a "runs any code" command is allowed, and where to look. The gate cannot
-stop these: the code runs past it, inside the sandbox.
+stop these: the code runs past it, inside the sandbox. Risks for every profile are in `gate.md`.
 
 | Risk | Comes from | Pay attention to |
 | --- | --- | --- |
 | Code reads `.env` or keys | Any "runs any code" command. The gate's secret rules check the agent's tool calls, not what its code opens | Keep secrets out of the workspace. If one must stay, expect the agent can read it |
 | Code writes `.git/hooks` or `.git/config`, and git runs it on the host | Any "runs any code" command. `.git` is inside the workspace mount | New files in `.git/hooks` and changes in `.git/config` before you run git on the host |
-| Code edits the gate rules | Running `oc` inside this repo, where `harness/settings` is writable | Do not allow "runs any code" commands in this repo |
 | A safe command starts running code | Edits to `conftest.py`, `mypy.ini`, `pyproject.toml` or `setup.py` | Diffs of these files, even when the agent only ran `pytest` or `mypy` |
-| Code sends data out | Opening the network for package installs | Keep the network closed. Preinstall packages instead (open question) |

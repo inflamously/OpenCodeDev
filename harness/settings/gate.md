@@ -111,6 +111,20 @@ write `.git/hooks` or delete files without another check. No string rule can see
 program. So once a rule allows running code, only the sandbox contains it: the gate rows above
 hold only for agents that cannot run arbitrary code.
 
+## Risks
+
+What can go wrong with any set of rules, and where to look. Each profile in `lib/gate/profiles/`
+adds the risks of its own commands.
+
+| Risk | Comes from | Pay attention to |
+| --- | --- | --- |
+| A shell command runs any code | Allowing interpreters, test runners or build tools (`python`, `node`, `make`, `npx`), or flags that start programs (`rg --pre`, `find -exec`, `git -c`) | Allow only commands that cannot start other programs. Check the "Runs any code" column of the profile first |
+| An edit rule misses a path form | The same file written as `.git/config`, `./.git/config`, `src/../.git/config` or an absolute path | Test every deny with each path form in `oc gate test`. Rules match text, not files |
+| The agent edits its own rules | Running `oc` inside this repo, where `harness/settings` is part of the read/write workspace | Never allow edits to `harness/settings`. Allow no "runs any code" command in this repo |
+| `grep` or `glob` print secrets | Their resource is the search pattern, not the files searched | Keep secrets git-ignored, so ripgrep skips them |
+| A gate allow overrides OpenCode's own ask | OpenCode asks before reading `.env`, but a gate `allow read *` answers first | Add an explicit deny rule for every file OpenCode would ask about |
+| Data leaves the machine | Opening the sandbox network, for example for package installs | Keep the network at `localhost:8080`. Every opened domain is a way out for running code |
+
 ## Changing rules
 
 Use `oc gate` on the host. Changes apply right away, also in running sessions.
