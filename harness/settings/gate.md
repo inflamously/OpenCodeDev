@@ -80,6 +80,37 @@ Limitation: for `grep` and `glob` the resource is the search pattern, not the fi
 so the secret rules cannot stop a search from printing lines out of `.env`. ripgrep skips
 git-ignored files by default, which usually covers it.
 
+## Threat model
+
+The sandbox and the gate split the work. The sandbox decides what the agent can reach at all.
+The gate decides what the agent may do with what it can reach.
+
+### Isolated by sandbox
+
+| Asset | Threat | Control |
+| --- | --- | --- |
+| Host files outside the mounts | The agent reads or changes them | `sbx` mounts only the workspace, `harness/settings` (read-only), `harness/settings/agents` (read-only) and `harness/artifacts` |
+| Agent config, rules, skills and `gates.json` | The agent loosens its own rules | `harness/settings` is mounted read-only. Not when `oc` runs inside this repo: then the workspace mount exposes it read/write |
+| Network beyond `localhost:8080` | The agent sends data out or downloads code | The `sbx` network policy allows `localhost:8080` (llama-server) only |
+| Host processes and credentials | The agent uses the host's sessions or tokens | The agent runs in its own `sbx` sandbox, not on the host |
+
+### Guarded by gate
+
+| Asset | Threat | Control |
+| --- | --- | --- |
+| Workspace history in `.git` | The agent rewrites or deletes history, or writes `.git/hooks` and `.git/config`, which git then runs **on the host** | No edit rule allows `.git`. The shell list holds only git commands that read |
+| `harness/settings` when `oc` runs inside this repo | The agent edits its own gate rules | No edit rule allows it. The sandbox does not help here |
+| `.env` and other secrets in the workspace | The agent reads them and they end up in the model context or a file | Deny rules on `.env`, `*.pem`, `*.key`, SSH keys, `*credentials*`, `*secret*`. `grep` and `glob` are not covered (see Limitation above) |
+| Workspace files | The agent deletes or overwrites work | Edit rules. Git can restore committed files |
+| `gate.log` and plans in `harness/artifacts` | The agent hides its decisions or changes its own plan | `external_directory` is allowed for `/home/agent/artifacts/plans/*` only |
+
+### Key fact
+
+The gate compares text. An allowed `python *` runs any code, and that code can open `.env`,
+write `.git/hooks` or delete files without another check. No string rule can see inside a Python
+program. So once a rule allows running code, only the sandbox contains it: the gate rows above
+hold only for agents that cannot run arbitrary code.
+
 ## Changing rules
 
 Use `oc gate` on the host. Changes apply right away, also in running sessions.
