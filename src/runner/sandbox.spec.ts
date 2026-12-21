@@ -1,11 +1,14 @@
 // Tests for sandbox helpers. Run with `node --test src/runner/sandbox.spec.ts`.
 
 import assert from "node:assert/strict";
-import {mkdirSync, mkdtempSync, writeFileSync} from "node:fs";
+import {existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {describe, it} from "node:test";
-import {asSandboxPath, hasGitMount, mountGit} from "./sandbox.ts";
+import {hostFiles, hostFolders, name} from "./consts.ts";
+import {asSandboxPath, hasGitMount, hostPathMountArgs, mountReadOnly, networkPolicyArgs} from "./sandbox.ts";
+
+const builtIn = {protectedFolders: [...hostFolders], protectedFiles: [...hostFiles]};
 
 describe("asSandboxPath", () => {
     it("turns a Windows path into the sbx path", () => {
@@ -23,9 +26,76 @@ describe("asSandboxPath", () => {
     });
 });
 
-describe("mountGit", () => {
-    it("mounts .git read-only at its sandbox path", () => {
-        assert.equal(mountGit("I:\\a\\.git"), "I:\\a\\.git:/i/a/.git:ro");
+describe("mountReadOnly", () => {
+    it("mounts a path read-only at its sandbox path", () => {
+        assert.equal(mountReadOnly("I:\\a\\.git"), "I:\\a\\.git:/i/a/.git:ro");
+    });
+});
+
+describe("hostPathMountArgs", () => {
+    it("creates missing folders and mounts each of them read-only", () => {
+        const dir = mkdtempSync(join(tmpdir(), "oc-host-"));
+        const mounts = hostPathMountArgs(dir, builtIn);
+        for (const folder of hostFolders) {
+            assert.ok(existsSync(join(dir, folder)), `${folder} was not created`);
+            assert.ok(mounts.includes(mountReadOnly(join(dir, folder))), `${folder} is not mounted`);
+        }
+    });
+
+    it("mounts only the files that exist, and creates none", () => {
+        const dir = mkdtempSync(join(tmpdir(), "oc-host-"));
+        writeFileSync(join(dir, "CLAUDE.md"), "# rules\n");
+        const mounts = hostPathMountArgs(dir, builtIn);
+        assert.ok(mounts.includes(mountReadOnly(join(dir, "CLAUDE.md"))));
+        for (const file of hostFiles.filter(f => f !== "CLAUDE.md")) {
+            assert.equal(existsSync(join(dir, file)), false, `${file} was created`);
+        }
+        assert.equal(mounts.length, hostFolders.length + 1);
+    });
+
+    it("skips a folder name that is taken by a file", () => {
+        const dir = mkdtempSync(join(tmpdir(), "oc-host-"));
+        writeFileSync(join(dir, ".vscode"), "not a folder\n");
+        const mounts = hostPathMountArgs(dir, builtIn);
+        assert.equal(mounts.includes(mountReadOnly(join(dir, ".vscode"))), false);
+        assert.equal(mounts.length, hostFolders.length - 1);
+    });
+
+    it("mounts nested extra paths, creating only the folders", () => {
+        const dir = mkdtempSync(join(tmpdir(), "oc-host-"));
+        writeFileSync(join(dir, "lefthook.yml"), "");
+        assert.deepEqual(hostPathMountArgs(dir, {
+            protectedFolders: ["tools/hooks"], protectedFiles: ["lefthook.yml", "missing.yml"],
+        }), [mountReadOnly(join(dir, "tools/hooks")), mountReadOnly(join(dir, "lefthook.yml"))]);
+        assert.ok(existsSync(join(dir, "tools/hooks")));
+        assert.equal(existsSync(join(dir, "missing.yml")), false);
+    });
+
+    it("refuses linked folders before creating or mounting anything through them", (t) => {
+        const base = mkdtempSync(join(tmpdir(), "oc-links-"));
+        t.after(() => rmSync(base, {recursive: true, force: true}));
+        const dir = join(base, "project");
+        const outside = join(base, "outside");
+        mkdirSync(dir);
+        mkdirSync(outside);
+        writeFileSync(join(outside, "config"), "");
+        symlinkSync(outside, join(dir, "tools"), "junction");
+
+        for (const paths of [
+            {protectedFolders: ["tools"], protectedFiles: []},
+            {protectedFolders: ["tools/hooks"], protectedFiles: []},
+            {protectedFolders: [], protectedFiles: ["tools/config"]},
+        ]) assert.throws(() => hostPathMountArgs(dir, paths), /tools/);
+        assert.equal(existsSync(join(outside, "hooks")), false);
+    });
+});
+
+describe("networkPolicyArgs", () => {
+    it("allows only the given hosts, for this sandbox only", () => {
+        assert.deepEqual(networkPolicyArgs(["localhost:8080", "pypi.org"]), [
+            "policy", "allow", "network", "--sandbox", name,
+            "localhost:8080,pypi.org",
+        ]);
     });
 });
 
@@ -45,5 +115,14 @@ describe("hasGitMount", () => {
 
     it("is false when .git is missing", () => {
         assert.equal(hasGitMount(join(dir, "missing", ".git")), false);
+    });
+
+    it("refuses a linked .git directory", (t) => {
+        const link = join(dir, ".git");
+        const target = join(dir, "target");
+        mkdirSync(target);
+        symlinkSync(target, link, "junction");
+        t.after(() => rmSync(link, {recursive: true, force: true}));
+        assert.throws(() => hasGitMount(link), /symbolic link/);
     });
 });

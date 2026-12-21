@@ -1,0 +1,79 @@
+// Tests for the runner settings. Run with `node --test src/runner/settings.spec.ts`.
+
+import assert from "node:assert/strict";
+import {spawnSync} from "node:child_process";
+import {mkdtempSync, writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {describe, it} from "node:test";
+import {hostFiles, hostFolders, llamaHost} from "./consts.ts";
+import {loadSettings, parseSettings, settingsFile} from "./settings.ts";
+
+const builtIn = {allowedHosts: [llamaHost], protectedFolders: [...hostFolders], protectedFiles: [...hostFiles]};
+
+describe("parseSettings", () => {
+    it("adds entries to the built-in ones", () => {
+        assert.deepEqual(parseSettings(JSON.stringify({
+            allowedHosts: ["proxy.golang.org", "*.example.com:443"],
+            protectedFolders: [".zed/", "./tools/hooks"],
+            protectedFiles: ["lefthook.yml"],
+        })), {
+            allowedHosts: [llamaHost, "proxy.golang.org", "*.example.com:443"],
+            protectedFolders: [...hostFolders, ".zed", "tools/hooks"],
+            protectedFiles: [...hostFiles, "lefthook.yml"],
+        });
+    });
+
+    it("keeps the built-in entries when lists are empty, missing or repeat them", () => {
+        assert.deepEqual(parseSettings("{}"), builtIn);
+        assert.deepEqual(parseSettings('{"allowedHosts": [], "protectedFolders": [], "protectedFiles": []}'), builtIn);
+        assert.deepEqual(parseSettings('{"protectedFolders": [".vscode"], "protectedFiles": ["CLAUDE.md"]}'), builtIn);
+    });
+
+    it("rejects broken JSON, wrong types and unknown keys", () => {
+        for (const text of [
+            "", "{", "[]", "null", '{"allowedHosts": "pypi.org"}', '{"protectedFiles": [1]}', '{"protectedFolder": [".zed"]}',
+            '{"allowedHosts": null}', '{"protectedFolders": null}', '{"protectedFiles": null}',
+        ]) assert.throws(() => parseSettings(text), Error, text);
+    });
+
+    it("rejects hosts that open everything or smuggle in a second one", () => {
+        for (const host of ["", "*", "**", "a.com,b.com", "a.com b.com", "https://pypi.org", "pypi.org/simple",
+            "--help", "bad-.org", "pypi.org:0", "pypi.org:65536"]) {
+            assert.throws(() => parseSettings(JSON.stringify({allowedHosts: [host]})), Error, host);
+        }
+    });
+
+    it("rejects paths outside the project, and .git", () => {
+        for (const path of ["", ".", "..", "../x", "a/../x", "a/../../x", "/etc", "C:\\x", "C:x", "a\\b",
+            ".git", ".GIT/hooks", ".git./hooks", ".. /x", "a\0b"]) {
+            for (const key of ["protectedFolders", "protectedFiles"]) {
+                assert.throws(() => parseSettings(JSON.stringify({[key]: [path]})), Error, `${key} ${path}`);
+            }
+        }
+    });
+});
+
+describe("loadSettings", () => {
+    const dir = mkdtempSync(join(tmpdir(), "oc-settings-"));
+
+    it("uses the built-in values when the file is missing", () => {
+        assert.deepEqual(loadSettings(join(dir, "missing.json")), builtIn);
+    });
+
+    it("stops with an error that names a broken file", () => {
+        const file = join(dir, "broken.json");
+        writeFileSync(file, "{");
+        const code = `import {loadSettings} from ${JSON.stringify(new URL("./settings.ts", import.meta.url).href)};
+            loadSettings(${JSON.stringify(file)}); console.log("still running");`;
+        const run = spawnSync(process.execPath, ["--input-type=module", "-e", code], {encoding: "utf8"});
+        assert.equal(run.status, 1);
+        assert.ok(run.stderr.includes(file));
+        assert.equal(run.stdout, "");
+    });
+
+    it("accepts the tracked settings.json, with PyPI and npm", () => {
+        const hosts = loadSettings(settingsFile).allowedHosts;
+        for (const host of ["pypi.org", "files.pythonhosted.org", "registry.npmjs.org"]) assert.ok(hosts.includes(host));
+    });
+});
