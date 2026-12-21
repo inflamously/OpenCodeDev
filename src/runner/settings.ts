@@ -1,8 +1,8 @@
-// The user's runner settings (harness/settings/settings.json): network hosts and extra protected paths.
+// The user's runner settings (harness/settings/settings.json): network hosts and protected paths.
 
 import {lstatSync, readFileSync} from "node:fs";
 import {join, posix} from "node:path";
-import {hostFiles, hostFolders, llamaHost, settings} from "./consts.ts";
+import {llamaHost, settings} from "./consts.ts";
 
 export interface RunnerSettings {
     /** Everything the sandbox may reach. Every host here is also a way out for code the agent runs. */
@@ -15,11 +15,11 @@ export interface RunnerSettings {
 
 export const settingsFile = join(settings, "settings.json");
 
-/** What applies without settings.json. The file adds to these and cannot remove any. */
+/** Only llama-server is required here. The runner mounts .git separately. */
 const builtIn: Readonly<Record<keyof RunnerSettings, readonly string[]>> = {
     allowedHosts: [llamaHost],
-    protectedFolders: hostFolders,
-    protectedFiles: hostFiles,
+    protectedFolders: [],
+    protectedFiles: [],
 };
 
 const patterns = {

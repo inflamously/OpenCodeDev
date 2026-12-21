@@ -6,28 +6,27 @@ import {mkdtempSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {describe, it} from "node:test";
-import {hostFiles, hostFolders, llamaHost} from "./consts.ts";
+import {llamaHost} from "./consts.ts";
 import {loadSettings, parseSettings, settingsFile} from "./settings.ts";
 
-const builtIn = {allowedHosts: [llamaHost], protectedFolders: [...hostFolders], protectedFiles: [...hostFiles]};
+const builtIn = {allowedHosts: [llamaHost], protectedFolders: [], protectedFiles: []};
 
 describe("parseSettings", () => {
-    it("adds entries to the built-in ones", () => {
+    it("uses only the configured paths and always includes llama-server", () => {
         assert.deepEqual(parseSettings(JSON.stringify({
-            allowedHosts: ["proxy.golang.org", "*.example.com:443"],
-            protectedFolders: [".zed/", "./tools/hooks"],
-            protectedFiles: ["lefthook.yml"],
+            allowedHosts: ["proxy.golang.org", "*.example.com:443", llamaHost],
+            protectedFolders: [".zed/", "./tools/hooks", ".zed"],
+            protectedFiles: ["lefthook.yml", "./lefthook.yml"],
         })), {
             allowedHosts: [llamaHost, "proxy.golang.org", "*.example.com:443"],
-            protectedFolders: [...hostFolders, ".zed", "tools/hooks"],
-            protectedFiles: [...hostFiles, "lefthook.yml"],
+            protectedFolders: [".zed", "tools/hooks"],
+            protectedFiles: ["lefthook.yml"],
         });
     });
 
-    it("keeps the built-in entries when lists are empty, missing or repeat them", () => {
+    it("leaves protected paths empty when lists are empty or missing", () => {
         assert.deepEqual(parseSettings("{}"), builtIn);
         assert.deepEqual(parseSettings('{"allowedHosts": [], "protectedFolders": [], "protectedFiles": []}'), builtIn);
-        assert.deepEqual(parseSettings('{"protectedFolders": [".vscode"], "protectedFiles": ["CLAUDE.md"]}'), builtIn);
     });
 
     it("rejects broken JSON, wrong types and unknown keys", () => {
@@ -57,8 +56,17 @@ describe("parseSettings", () => {
 describe("loadSettings", () => {
     const dir = mkdtempSync(join(tmpdir(), "oc-settings-"));
 
-    it("uses the built-in values when the file is missing", () => {
+    it("keeps only llama-server in the settings when the file is missing", () => {
         assert.deepEqual(loadSettings(join(dir, "missing.json")), builtIn);
+    });
+
+    it("respects removals when reloading the same settings file", () => {
+        const file = join(dir, "editable.json");
+        writeFileSync(file, JSON.stringify({protectedFolders: [".claude", ".idea"], protectedFiles: ["CLAUDE.md"]}));
+        assert.deepEqual(loadSettings(file).protectedFolders, [".claude", ".idea"]);
+
+        writeFileSync(file, JSON.stringify({protectedFolders: [".idea"], protectedFiles: []}));
+        assert.deepEqual(loadSettings(file), {...builtIn, protectedFolders: [".idea"]});
     });
 
     it("stops with an error that names a broken file", () => {

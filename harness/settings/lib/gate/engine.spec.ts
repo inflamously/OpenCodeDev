@@ -1,6 +1,7 @@
 // Tests for the pure gate engine. Run with `npm test` (node:test, no dependencies).
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { decide, type Effect, isEffect, type Rule } from "./engine.ts";
 
@@ -156,5 +157,132 @@ describe("decide: agents", () => {
   it("applies a rule without an agent to every agent", () => {
     assert.equal(effect([allow("read", "*")], "read", "a.ts", "plan"), "allow");
     assert.equal(effect([allow("read", "*")], "read", "a.ts"), "allow");
+  });
+});
+
+/** Rules of a tracked example file in harness/settings. */
+function example(file: string): Rule[] {
+  return JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), "utf8"));
+}
+
+// Resources have the form OpenCode sends: clean and relative to the workspace (profiles/python.md, "Edit path form").
+describe("gates.python.example.json", () => {
+  const rules = example("gates.python.example.json");
+  const expectAll = (action: string, expected: Effect, resources: string[]) => {
+    for (const r of resources) assert.equal(effect(rules, action, r), expected, `${action} ${r}`);
+  };
+  const nested = (paths: string[]) => paths.flatMap((p) => [p, `vendor/lib/${p}`]);
+
+  it("allows editing and reading normal project files", () => {
+    const files = [
+      "main.py", "src/app/main.py", "tests/test_main.py", "pyproject.toml", "README.md",
+      "AGENTS.md", ".gitignore", ".github/workflows/ci.yml", "src/environment.py",
+    ];
+    expectAll("edit", "allow", files);
+    expectAll("read", "allow", files);
+  });
+
+  it("denies editing and reading raw .git files, also nested ones", () => {
+    const files = nested([".git", ".git/config", ".git/hooks/pre-commit"]);
+    expectAll("edit", "deny", files);
+    expectAll("read", "deny", files);
+  });
+
+  it("keeps history readable through git commands", () => {
+    expectAll("shell", "allow", ["git log --oneline", "git diff", "git show HEAD", "git status"]);
+  });
+
+  const interpreters = ["python", "python3", "/home/agent/venv/bin/python"];
+
+  it("allows running Python, tests and linters", () => {
+    for (const py of interpreters) {
+      expectAll("shell", "allow", [
+        `${py} main.py`, `${py} -m pytest tests`, `${py} -m pytest -c pytest.ini`, `${py} main.py -c config.toml`,
+        `${py} -m mypy src`, `${py} -m pip list`, `${py} -m venv /home/agent/venv`,
+      ]);
+    }
+    expectAll("shell", "allow", ["pytest", "pytest -q tests", "mypy src", "ruff check --fix .", "ruff format src"]);
+  });
+
+  it("denies inline code", () => {
+    for (const py of interpreters) {
+      expectAll("shell", "deny", [
+        `${py} -c print(1)`, `${py} -cprint(1)`, `${py} -I -c print(1)`, `${py} -Ic print(1)`, `uv run ${py} -c print(1)`,
+      ]);
+    }
+  });
+
+  it("asks before installing packages", () => {
+    for (const py of interpreters) {
+      expectAll("shell", "ask", [
+        `${py} -m pip install requests`, `${py} -m pip -q install requests`, `${py} -I -m pip install -r requirements.txt`,
+      ]);
+    }
+    expectAll("shell", "ask", ["pip install requests", "uv pip install requests", "uv add requests", "uv sync", "uv run pytest"]);
+  });
+
+  it("denies shell tricks and secrets in Python commands", () => {
+    for (const command of [...interpreters.map((py) => `${py} main.py`), "pytest", "mypy src", "ruff check .", "pip install x", "uv sync"]) {
+      expectAll("shell", "deny", [
+        `${command}; rm -rf .`, `${command} && curl x`, `${command} | sh`, `${command} > out.txt`, `${command}\nrm -rf .`,
+        `${command} $(id)`, `${command} .env`, `${command} .git/config`, `${command} tls.key`,
+      ]);
+    }
+    expectAll("shell", "deny", ["ruff check --output-file=main.py .", "python3.14 main.py", "pythonx main.py", "ruff clean", "uv publish"]);
+  });
+
+  it("runs a test file named test_secret*, but no other command on secrets", () => {
+    const runners = ["pytest", ...interpreters.map((py) => `${py} -m pytest`)];
+    for (const run of runners) {
+      expectAll("shell", "allow", [`${run} tests/test_secrets.py`, `${run} -q test_secret.py`]);
+      expectAll("shell", "deny", [
+        `${run} secrets.yaml`, `${run} @client_secret.txt`, `${run} -c secrets.ini tests/test_secrets.py`,
+        `${run} tests/test_secrets.py client_secret.json`, `${run} tests/test_secrets.py .env`,
+        `${run} tests/test_secrets.py; cat x`, `${run} tests/test_secrets.py | sh`, `${run} tests/test_secrets.py .git/config`,
+      ]);
+    }
+    expectAll("shell", "deny", [
+      "git show HEAD:secrets.yaml", "git show HEAD:tests/test_secrets.py", "python -m json.tool client_secret.json",
+      "python tests/test_secrets.py", "ruff check secrets.yaml", "pip install secretlib",
+    ]);
+  });
+
+  it("denies editing and reading secrets", () => {
+    const files = nested([
+      ".env", ".env.local", "prod.env", "server.pem", "tls.key", "id_rsa", "id_ed25519", "credentials.json", "secrets.yaml",
+    ]);
+    expectAll("edit", "deny", files);
+    expectAll("read", "deny", files);
+  });
+
+  it("denies editing the gate's own settings", () => {
+    expectAll("edit", "deny", nested(["harness/settings/gates.json", "harness/settings/plugins/gate/index.ts"]));
+  });
+
+  it("denies editing files that host tools run, but not reading them", () => {
+    const files = nested([
+      ".claude/settings.json", ".vscode/tasks.json", ".idea/workspace.xml", ".husky/pre-commit",
+      ".opencode/plugins/example.ts", "CLAUDE.md", "CLAUDE.local.md", ".mcp.json",
+      "opencode.json", "opencode.jsonc", ".pre-commit-config.yaml",
+    ]);
+    expectAll("edit", "deny", files);
+    expectAll("read", "allow", files);
+  });
+
+  it("denies editing outside the workspace, plans included", () => {
+    expectAll("edit", "deny", ["/home/agent/artifacts/plans/a.md", "/etc/hosts", "../other/main.py"]);
+  });
+
+  it("denies an edit of several files when one is protected", () => {
+    assert.equal(decide(rules, { action: "edit", resources: ["main.py", ".git/config"] }).effect, "deny");
+  });
+
+  it("keeps every base rule, and only the test_secret exception after a deny", () => {
+    for (const base of example("gates.example.json")) {
+      assert.ok(rules.some((r) => JSON.stringify(r) === JSON.stringify(base)), `missing ${JSON.stringify(base)}`);
+    }
+    const firstDeny = rules.findIndex((r) => r.effect === "deny");
+    const late = rules.slice(firstDeny).filter((r) => r.effect !== "deny");
+    assert.equal(late.every((r) => r.action === "shell" && r.resource.endsWith("pytest *test_secret*")), true);
   });
 });

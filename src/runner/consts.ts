@@ -8,6 +8,12 @@ export const artifacts = join(root, "harness", "artifacts");
 export const port = 8080;
 export const name = `opencode-${basename(process.cwd())}`;
 
+/** llama-server as the sandbox network policy names it; always allowed. Other hosts come from settings.json. */
+export const llamaHost = `localhost:${port}`;
+
+/** Python venv inside the sandbox, outside the workspace so the host never runs its packages. */
+export const sandboxVenv = "/home/agent/venv";
+
 /** Names of the .env keys (values are read after loadEnv(), not at import time). */
 export const envKeys = {
   model: "CUSTOM_OC_LLAMA_MODEL",

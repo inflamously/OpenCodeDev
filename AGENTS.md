@@ -9,7 +9,7 @@ Notes for coding agents working on this repo. `README.md` is the user's own docu
 1. Loads `.env` from the repo root.
 2. Starts `llama-server` on `127.0.0.1:8080` if nothing is listening there, then polls `/health`. Its output goes to `llama-server.log` in the repo root (git-ignored); while waiting, `oc` prints new log lines and exits if llama-server dies before it is healthy.
 3. Creates the config if missing (see below).
-4. On the first run in a folder, creates sandbox `opencode-<folder>` and allows network access to the hosts in `settings.json` only (see Network).
+4. On the first run in a folder, creates sandbox `opencode-<folder>` and allows network access to llama-server and the hosts in `settings.json` (see Network).
 5. Runs `sbx run --name opencode-<folder>`, forwarding extra args.
 
 `oc -p "<prompt>" [opencode run flags...]` does the same, but runs `sbx run --name opencode-<folder> -- run <prompt> ...` (`promptArgs()` in `src/runner/sandbox.ts`): `sbx` passes everything after `--` to the agent, and `opencode run` answers without the TUI. Hand-off flow: Claude Code writes a plan to `harness/artifacts/plans/<name>.md`, then `oc -p "Follow the plan in /home/agent/artifacts/plans/<name>.md"`. The example gate rules allow `external_directory` for that folder only. Headless runs cannot answer `ask`, so automated rules should only allow or deny.
@@ -42,7 +42,7 @@ Subcommands skip all of the above:
 │       ├── consts.ts             # paths, port, sandbox name
 │       ├── env.ts                # .env loading, required env vars
 │       ├── llama.ts              # llama-server start + health check
-│       ├── settings.ts           # settings.json: hosts, extra protected paths
+│       ├── settings.ts           # settings.json: hosts, protected paths
 │       ├── model.ts              # shared process result type
 │       ├── config.ts             # user config from template
 │       └── sandbox.ts            # sbx create/run
@@ -50,12 +50,12 @@ Subcommands skip all of the above:
 │   ├── settings/                 # mounted read-only at /home/agent/custom-oc
 │   │   ├── AGENTS.md             # global rules
 │   │   ├── opencode.config.jsonc # user config (git-ignored, generated once)
-│   │   ├── settings.json         # runner settings: allowed hosts, extra protected paths
+│   │   ├── settings.json         # runner settings: allowed hosts, protected paths
 │   │   ├── gates.json            # gate rules (git-ignored, written by `oc gate`)
 │   │   ├── gates.example.json    # safe read-only rules to copy to gates.json
-│   │   ├── gate.md               # gate rules explained for humans
 │   │   ├── lib/
 │   │   │   └── gate/             # gate engine, shared by plugin, CLI and TUI
+│   │   │       ├── gate.md       # gate rules explained for humans
 │   │   │       ├── index.ts      # public API + file I/O: paths, gates.json, decision log
 │   │   │       ├── engine.ts     # pure logic: types, wildcard matching, decision
 │   │   │       └── engine.spec.ts # node:test specs, run with `npm test`
@@ -83,11 +83,11 @@ Subcommands skip all of the above:
 | `harness/settings/agents` | `/home/agent/.config/opencode/agents` | read-only |
 | `harness/artifacts` | `/home/agent/artifacts` | read/write |
 | current folder's `.git` | same path inside the workspace (`I:\a\.git` → `/i/a/.git`) | read-only |
-| current folder's host-run paths (built in: `hostFolders`, `hostFiles` in `src/runner/consts.ts`; extra: `settings.json`) | same path inside the workspace | read-only |
+| workspace paths in `settings.json` (`protectedFolders` and existing `protectedFiles`) | same path inside the workspace | read-only |
 
 The `.git` mount sits on top of the read/write workspace (`gitMountArgs()` in `src/runner/sandbox.ts`). Git commands that read (log, diff, status) still work; any write to `.git` fails, also from code the agent runs, so it cannot plant hooks or change config. It is skipped with a warning when `.git` is missing or is a file (worktree). Sandboxes created before this mount must be recreated.
 
-Host-run paths (`hostPathMountArgs()` in `src/runner/sandbox.ts`) are files and folders that host tools run or load later: `.claude/`, `.vscode/`, `.idea/`, `.husky/`, `.opencode/`, `CLAUDE.md`, `.mcp.json`, `opencode.json(c)`, `.pre-commit-config.yaml`. They are mounted read-only so the agent cannot plant hooks, tasks or instructions that run on the host. At `sbx create`, missing folders are created on the host (empty, so git ignores them) and mounted too, which blocks new files inside them. Missing files are not created, because an empty one changes how the host tool behaves; the gate's edit rules must cover them. Nested `.git` folders are not mounted. Single-file mounts go stale when a host editor replaces the file (see Config), so the agent may see an older `CLAUDE.md` until the sandbox is recreated.
+The editable defaults in `settings.json` cover files and folders that Claude Code, IDEs, Git hooks and OpenCode load on the host. At `sbx create`, `hostPathMountArgs()` in `src/runner/sandbox.ts` creates missing configured folders and mounts them read-only. This blocks new files inside them. Missing files stay absent because even an empty file can change how a host tool behaves. Nested `.git` folders are not mounted. Single-file mounts go stale when a host editor replaces the file (see Config), so the agent may see an older `CLAUDE.md` until the sandbox is recreated.
 
 ## Network
 
@@ -102,19 +102,20 @@ A bad package may harm the sandbox but must not reach the host, so installed pac
 
 `harness/settings/settings.json` (tracked) holds the policy a user may want to change. `src/runner/settings.ts` reads it at the start of `ensureSandbox()`.
 
-| Key | Adds to |
+| Key | Controls |
 | --- | --- |
-| `allowedHosts` | hosts the sandbox may reach; llama-server is built in |
+| `allowedHosts` | additional hosts the sandbox may reach |
 | `protectedFolders` | folders mounted read-only, created when missing |
 | `protectedFiles` | files mounted read-only when they exist |
 
-- The file only adds to the built-in values; it cannot remove a protected path or llama-server.
-- Missing file: built-in values only. Broken JSON, a wrong type, an unknown key or an invalid entry: `oc` stops and names the file.
+- Add or remove tool paths in the two protection lists. The runner handles the workspace `.git` directory and llama-server separately.
+- A missing list is empty. Without `settings.json`, the runner mounts no tool paths and allows only llama-server through its network policy.
+- Broken JSON, a wrong type, an unknown key or an invalid entry makes `oc` stop and name the file.
 - Use project-relative paths with forward slashes. The runner rejects `..` components and names ending in a dot or space.
 - At sandbox creation, `oc` refuses symlinks and junctions in protected paths, including `.git`. This prevents a linked parent from redirecting folder creation or a mount outside the project.
 - Hosts are names like `pypi.org` or `*.example.com:443`. Ports range from 1 to 65535. A bare `*` is refused.
 - The settings apply to every project, so each `protectedFolders` entry is created in every project `oc` opens.
-- Extra protected paths need matching edit denies in the gate rules, above all files: a file that does not exist yet is not mounted.
+- The mount lists and gate rules are independent. Add matching edit denies, especially for files that may be absent at sandbox creation.
 - Changes apply at `sbx create`: recreate existing sandboxes.
 - The port is not a setting: `opencode.template.jsonc` has 8080 hard-coded too.
 

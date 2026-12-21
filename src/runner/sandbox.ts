@@ -129,7 +129,7 @@ function gitMountArgs(): string[] {
 }
 
 /**
- * Read-only mounts for the paths host tools run: the built-in ones plus those from settings.json.
+ * Read-only mounts for the workspace paths listed in settings.json.
  * Creates missing folders in `dir`. A folder name taken by a file is skipped with a warning.
  */
 export function hostPathMountArgs(

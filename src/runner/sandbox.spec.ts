@@ -5,10 +5,9 @@ import {existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} 
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {describe, it} from "node:test";
-import {hostFiles, hostFolders, name} from "./consts.ts";
+import {name} from "./consts.ts";
+import {parseSettings} from "./settings.ts";
 import {asSandboxPath, hasGitMount, hostPathMountArgs, mountReadOnly, networkPolicyArgs} from "./sandbox.ts";
-
-const builtIn = {protectedFolders: [...hostFolders], protectedFiles: [...hostFiles]};
 
 describe("asSandboxPath", () => {
     it("turns a Windows path into the sbx path", () => {
@@ -33,10 +32,20 @@ describe("mountReadOnly", () => {
 });
 
 describe("hostPathMountArgs", () => {
+    const paths = {protectedFolders: [".vscode", ".idea"], protectedFiles: ["CLAUDE.md", ".mcp.json"]};
+
+    it("does not create or mount paths omitted from the settings", (t) => {
+        const dir = mkdtempSync(join(tmpdir(), "oc-host-"));
+        t.after(() => rmSync(dir, {recursive: true, force: true}));
+        writeFileSync(join(dir, "CLAUDE.md"), "");
+        assert.deepEqual(hostPathMountArgs(dir, parseSettings("{}")), []);
+        assert.equal(existsSync(join(dir, ".claude")), false);
+    });
+
     it("creates missing folders and mounts each of them read-only", () => {
         const dir = mkdtempSync(join(tmpdir(), "oc-host-"));
-        const mounts = hostPathMountArgs(dir, builtIn);
-        for (const folder of hostFolders) {
+        const mounts = hostPathMountArgs(dir, paths);
+        for (const folder of paths.protectedFolders) {
             assert.ok(existsSync(join(dir, folder)), `${folder} was not created`);
             assert.ok(mounts.includes(mountReadOnly(join(dir, folder))), `${folder} is not mounted`);
         }
@@ -45,23 +54,21 @@ describe("hostPathMountArgs", () => {
     it("mounts only the files that exist, and creates none", () => {
         const dir = mkdtempSync(join(tmpdir(), "oc-host-"));
         writeFileSync(join(dir, "CLAUDE.md"), "# rules\n");
-        const mounts = hostPathMountArgs(dir, builtIn);
+        const mounts = hostPathMountArgs(dir, paths);
         assert.ok(mounts.includes(mountReadOnly(join(dir, "CLAUDE.md"))));
-        for (const file of hostFiles.filter(f => f !== "CLAUDE.md")) {
-            assert.equal(existsSync(join(dir, file)), false, `${file} was created`);
-        }
-        assert.equal(mounts.length, hostFolders.length + 1);
+        assert.equal(existsSync(join(dir, ".mcp.json")), false);
+        assert.equal(mounts.length, paths.protectedFolders.length + 1);
     });
 
     it("skips a folder name that is taken by a file", () => {
         const dir = mkdtempSync(join(tmpdir(), "oc-host-"));
         writeFileSync(join(dir, ".vscode"), "not a folder\n");
-        const mounts = hostPathMountArgs(dir, builtIn);
+        const mounts = hostPathMountArgs(dir, paths);
         assert.equal(mounts.includes(mountReadOnly(join(dir, ".vscode"))), false);
-        assert.equal(mounts.length, hostFolders.length - 1);
+        assert.equal(mounts.length, paths.protectedFolders.length - 1);
     });
 
-    it("mounts nested extra paths, creating only the folders", () => {
+    it("mounts nested paths, creating only the folders", () => {
         const dir = mkdtempSync(join(tmpdir(), "oc-host-"));
         writeFileSync(join(dir, "lefthook.yml"), "");
         assert.deepEqual(hostPathMountArgs(dir, {
