@@ -3,7 +3,7 @@
 import childProcess from "node:child_process";
 import {lstatSync, mkdirSync, type Stats} from "node:fs";
 import {join, posix, win32} from "node:path";
-import {artifacts, name, sandboxVenv, settings} from "./consts.ts";
+import {artifacts, llamaHost, name, sandboxVenv, settings} from "./consts.ts";
 import type {OcProcessInstance} from "./model.ts";
 import {loadSettings, type RunnerSettings, settingsFile} from "./settings.ts";
 
@@ -37,15 +37,22 @@ export function asSandboxPath(hostPath: string): string {
     return posix.join("/", root.charAt(0).toLowerCase(), ...parts);
 }
 
-/** Create the sbx sandbox and allow its network hosts if it does not exist yet. */
+/** Create the sandbox if needed and request access to llama-server before each launch. */
 export function ensureSandbox(): void {
     const config = loadSettings(); // also when the sandbox exists, so a broken file shows up right away
-    let args: string[];
     try {
-        if (sandboxExists()) {
-            return;
+        if (!sandboxExists()) {
+            const created = sbx(buildSbxArgs(config));
+            if (created.status !== 0) {
+                process.exit(created.status);
+            }
         }
-        args = buildSbxArgs(config);
+
+        const allowed = sbx(["policy", "allow", "network", "--sandbox", name, llamaHost]);
+        if (allowed.status !== 0) {
+            console.error(`Could not allow llama-server at ${llamaHost} for ${name}.`);
+            process.exit(allowed.status);
+        }
     } catch (e) {
         let message = e;
         if (e instanceof Error) {
@@ -54,21 +61,6 @@ export function ensureSandbox(): void {
         console.error(`Cannot prepare sandbox ${name} with ${settingsFile}: ${message}`);
         process.exit(1);
     }
-    const created = sbx(args);
-    if (created.kind === 'sync' && created.status !== 0) {
-        process.exit(created.status);
-    }
-
-    const policyArgs = networkPolicyArgs(config.allowedHosts);
-    const allowed = sbx(policyArgs);
-    if (allowed.kind === 'sync' && allowed.status !== 0) {
-        console.error(`Could not set the network policy. Run it yourself: sbx ${policyArgs.join(" ")}`);
-    }
-}
-
-/** sbx args that allow `hosts` for this sandbox only. */
-export function networkPolicyArgs(hosts: readonly string[]): string[] {
-    return ["policy", "allow", "network", "--sandbox", name, hosts.join(",")];
 }
 
 /** Run the sandbox with extra `sbx run` args; the result's status is its exit code. */
@@ -81,7 +73,9 @@ export function runSandbox(args: string[]) {
  * answers without the TUI. Returns undefined when the args are not a prompt run.
  */
 export function promptArgs(args: string[]): string[] | undefined {
-    if (args[0] !== "-p" && args[0] !== "--prompt") return undefined;
+    if (args[0] !== "-p" && args[0] !== "--prompt") {
+        return undefined;
+    }
     if (!args[1]) {
         console.error('Usage: oc -p "<prompt>" [opencode run flags...]');
         process.exit(1);
@@ -139,7 +133,7 @@ function gitMountArgs(): string[] {
  */
 export function hostPathMountArgs(
     dir: string,
-    {protectedFolders, protectedFiles}: Pick<RunnerSettings, "protectedFolders" | "protectedFiles">,
+    {protectedFolders, protectedFiles}: RunnerSettings,
 ): string[] {
     const mounts: string[] = [];
     for (const folder of protectedFolders) {
@@ -178,18 +172,14 @@ function buildSbxArgs(config: RunnerSettings): string[] {
     ]
 }
 
-/** Run the sbx CLI synchronously, inheriting stdio unless `inherit` is false. */
-function sbx(args: string[], inherit = true): OcProcessInstance {
-    const process = childProcess.spawnSync(
-        "sbx",
-        args,
-        {stdio: inherit ? "inherit" : ["inherit", "pipe", "inherit"], encoding: "utf8"}
-    );
+/** Run the sbx CLI synchronously, inheriting stdio. */
+function sbx(args: string[]) {
+    const process = childProcess.spawnSync("sbx", args, {stdio: "inherit", encoding: "utf8"});
 
     return {
         kind: 'sync',
         process,
         pid: process.pid,
         status: process.status ?? 1
-    }
+    } satisfies OcProcessInstance;
 }

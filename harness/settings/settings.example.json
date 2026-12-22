@@ -1,5 +1,4 @@
 {
-  "allowedHosts": ["pypi.org", "files.pythonhosted.org", "registry.npmjs.org"],
   "protectedFolders": [
     ".claude",
     ".vscode",

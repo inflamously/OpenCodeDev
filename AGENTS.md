@@ -9,7 +9,7 @@ Notes for coding agents working on this repo. `README.md` is the user's own docu
 1. Loads `.env` from the repo root.
 2. Starts `llama-server` on `127.0.0.1:8080` if nothing is listening there, then polls `/health`. Its output goes to `llama-server.log` in the repo root (git-ignored); while waiting, `oc` prints new log lines and exits if llama-server dies before it is healthy.
 3. Creates the config if missing (see below).
-4. On the first run in a folder, creates sandbox `oc-<folder>-<path-hash>` and allows network access to llama-server and the hosts in `settings.json` (see Network).
+4. Creates sandbox `oc-<folder>-<path-hash>` if missing and requests access to llama-server on each launch (see Network).
 5. Runs `sbx run --name oc-<folder>-<path-hash>`, forwarding extra args.
 
 `oc -p "<prompt>" [opencode run flags...]` does the same, but runs `sbx run --name oc-<folder>-<path-hash> -- run <prompt> ...` (`promptArgs()` in `src/runner/sandbox.ts`): `sbx` passes everything after `--` to the agent, and `opencode run` answers without the TUI. Hand-off flow: Claude Code writes a plan to `harness/artifacts/plans/<name>.md`, then `oc -p "Follow the plan in /home/agent/artifacts/plans/<name>.md"`. The example gate rules allow `external_directory` for that folder only. Headless runs cannot answer `ask`, so automated rules should only allow or deny.
@@ -42,7 +42,7 @@ Subcommands skip all of the above:
 │       ├── consts.ts             # paths, port, sandbox name
 │       ├── env.ts                # .env loading, required env vars
 │       ├── llama.ts              # llama-server start + health check
-│       ├── settings.ts           # settings.json: hosts, protected paths
+│       ├── settings.ts           # protected paths from settings.json
 │       ├── model.ts              # shared process result type
 │       ├── config.ts             # user config from template
 │       └── sandbox.ts            # sbx create/run
@@ -50,7 +50,7 @@ Subcommands skip all of the above:
 │   ├── settings/                 # mounted read-only at /home/agent/custom-oc
 │   │   ├── AGENTS.md             # global rules
 │   │   ├── opencode.config.jsonc # user config (git-ignored, generated once)
-│   │   ├── settings.example.json # starter hosts and protected paths
+│   │   ├── settings.example.json # starter protected paths
 │   │   ├── settings.json         # personal runner settings (git-ignored)
 │   │   ├── gates.json            # gate rules (git-ignored, written by `oc gate`)
 │   │   ├── gates.example.json    # safe read-only rules to copy to gates.json
@@ -100,7 +100,9 @@ The paths in `settings.example.json` cover files and folders that Claude Code, I
 
 ## Network
 
-The runner allows `localhost:8080` (llama-server, built in as `llamaHost` in `src/runner/consts.ts`) and the `allowedHosts` in `harness/settings/settings.json`. The example adds `pypi.org` and `files.pythonhosted.org` (PyPI) and `registry.npmjs.org` (npm). `ensureSandbox()` allows them once, right after `sbx create`, for that sandbox only. Recreate existing sandboxes to apply changes.
+Before each `sbx run`, `ensureSandbox()` requests access to `localhost:8080` (`llamaHost` in `src/runner/consts.ts`) for that sandbox only. If the policy command fails, `oc` stops. The next launch requests the same rule again.
+
+Manage all other network permissions directly in `sbx`, including package registries such as PyPI and npm. Existing grants remain in effect until removed in `sbx`. Global, kit and organization policies also affect access.
 
 A bad package may harm the sandbox but must not reach the host, so installed packages stay out of the shared workspace where possible:
 
@@ -117,16 +119,14 @@ cp -n harness/settings/settings.example.json harness/settings/settings.json
 
 | Key | Controls |
 | --- | --- |
-| `allowedHosts` | additional hosts the sandbox may reach |
 | `protectedFolders` | folders mounted read-only, created when missing |
 | `protectedFiles` | files mounted read-only when they exist |
 
 - Add or remove tool paths in the two protection lists. The runner handles the workspace `.git` directory and llama-server separately.
-- A missing list is empty. Without `settings.json`, the runner mounts no tool paths and allows only llama-server through its network policy.
-- Broken JSON, a wrong type, an unknown key or an invalid entry makes `oc` stop and name the file.
+- A missing list is empty. Without `settings.json`, the runner mounts no extra tool paths.
+- The runner ignores unknown keys, including misspellings. Broken JSON, a wrong type for a supported setting or an invalid path makes `oc` stop and name the file.
 - Use project-relative paths with forward slashes. The runner rejects `..` components and names ending in a dot or space.
 - At sandbox creation, `oc` refuses symlinks and junctions in protected paths, including `.git`. This prevents a linked parent from redirecting folder creation or a mount outside the project.
-- Hosts are names like `pypi.org` or `*.example.com:443`. Ports range from 1 to 65535. A bare `*` is refused.
 - The settings apply to every project, so each `protectedFolders` entry is created in every project `oc` opens.
 - The mount lists and gate rules are independent. Add matching edit denies, especially for files that may be absent at sandbox creation.
 - Changes apply at `sbx create`: recreate existing sandboxes.

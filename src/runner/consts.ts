@@ -23,7 +23,7 @@ export function sandboxName(dir: string): string {
 
 export const name = sandboxName(process.cwd());
 
-/** llama-server as the sandbox network policy names it; always allowed. Other hosts come from settings.json. */
+/** The only host oc requests automatically for a sandbox. */
 export const llamaHost = `localhost:${port}`;
 
 /** Python venv inside the sandbox, outside the workspace so the host never runs its packages. */

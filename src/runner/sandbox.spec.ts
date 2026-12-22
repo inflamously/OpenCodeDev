@@ -2,13 +2,13 @@
 
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
-import {existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
+import {cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {describe, it} from "node:test";
+import {describe, it, type TestContext} from "node:test";
 import {name, sandboxName} from "./consts.ts";
 import {parseSettings} from "./settings.ts";
-import {asSandboxPath, hasGitMount, hostPathMountArgs, mountReadOnly, networkPolicyArgs, sandboxExists} from "./sandbox.ts";
+import {asSandboxPath, hasGitMount, hostPathMountArgs, mountReadOnly, sandboxExists} from "./sandbox.ts";
 
 describe("sandboxName", () => {
     it("separates same-named projects and reuses a project through a directory alias", (t) => {
@@ -155,12 +155,114 @@ describe("hostPathMountArgs", () => {
     });
 });
 
-describe("networkPolicyArgs", () => {
-    it("allows only the given hosts, for this sandbox only", () => {
-        assert.deepEqual(networkPolicyArgs(["localhost:8080", "pypi.org"]), [
-            "policy", "allow", "network", "--sandbox", name,
-            "localhost:8080,pypi.org",
+describe("sandbox setup", () => {
+    // Run the real startup path in a disposable project, recording sbx calls instead of launching OpenCode.
+    function fixture(t: TestContext) {
+        const home = realpathSync.native(mkdtempSync(join(tmpdir(), "oc-sandbox-")));
+        t.after(() => rmSync(home, {recursive: true, force: true}));
+        const project = join(home, "project");
+        const settings = join(home, "harness", "settings");
+        const artifacts = join(home, "harness", "artifacts");
+        mkdirSync(join(settings, "agents"), {recursive: true});
+        mkdirSync(artifacts);
+        mkdirSync(join(project, ".git"), {recursive: true});
+        cpSync(import.meta.dirname, join(home, "src", "runner"), {recursive: true});
+
+        const id = sandboxName(project);
+        const policy = ["policy", "allow", "network", "--sandbox", id, "localhost:8080"];
+        const launch = ["run", "--name", id];
+        function start(existing: boolean, policyStatus: number | null = 0) {
+            const code = `
+                import childProcess from "node:child_process";
+                import {ensureSandbox, runSandbox} from "../src/runner/sandbox.ts";
+                import {name} from "../src/runner/consts.ts";
+                childProcess.spawnSync = (command, args) => {
+                    console.log(JSON.stringify(args));
+                    if (args[0] === "ls" && ${existing}) {
+                        return {status: 0, stdout: name};
+                    }
+                    if (args[0] === "policy") {
+                        return {status: ${policyStatus}};
+                    }
+                    return {status: 0, stdout: ""};
+                };
+                ensureSandbox();
+                runSandbox([]);
+            `;
+            const result = childProcess.spawnSync(process.execPath, ["--input-type=module", "-e", code], {
+                cwd: project, env: {...process.env, HOME: home, USERPROFILE: home}, encoding: "utf8",
+            });
+            const calls: string[][] = result.stdout.trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+            return {status: result.status, stderr: result.stderr, calls};
+        }
+        return {project, settings, artifacts, id, policy, launch, start};
+    }
+
+    it("shares the project directly and overlays Git, settings and configured paths read-only", (t) => {
+        const {project, settings, artifacts, id, policy, launch, start} = fixture(t);
+        writeFileSync(join(project, "config.json"), "{}");
+        writeFileSync(join(settings, "settings.json"), JSON.stringify({
+            protectedFolders: ["tools/hooks"], protectedFiles: ["config.json", "missing.json"],
+        }));
+
+        const result = start(false);
+        assert.equal(result.status, 0, result.stderr);
+        const create = result.calls[1];
+        assert.ok(create);
+        assert.deepEqual(result.calls, [["ls", "--quiet"], create, policy, launch]);
+        assert.deepEqual(create.slice(0, 4), ["create", "opencode", "--name", id]);
+        assert.ok(!create.includes("--clone"));
+        assert.deepEqual(create.slice(create.indexOf(".")), [
+            ".",
+            `${join(settings, "agents")}:/home/agent/.config/opencode/agents:ro`,
+            `${settings}:/home/agent/custom-oc:ro`,
+            `${artifacts}:/home/agent/artifacts`,
+            mountReadOnly(join(project, ".git")),
+            mountReadOnly(join(project, "tools", "hooks")),
+            mountReadOnly(join(project, "config.json")),
         ]);
+        assert.ok(existsSync(join(project, "tools", "hooks")));
+        assert.ok(!existsSync(join(project, "missing.json")));
+    });
+
+    it("keeps the original mounts on reuse until the sandbox is recreated", (t) => {
+        const {project, settings, policy, launch, start} = fixture(t);
+        const config = join(settings, "settings.json");
+        const file = join(project, "later.json");
+        const folder = join(project, "new-tools");
+        writeFileSync(config, JSON.stringify({protectedFiles: ["later.json"]}));
+        const first = start(false);
+        assert.equal(first.status, 0, first.stderr);
+        assert.equal(first.calls[1]?.includes(mountReadOnly(file)), false);
+
+        writeFileSync(file, "{}");
+        writeFileSync(config, JSON.stringify({protectedFiles: ["later.json"], protectedFolders: ["new-tools"]}));
+        const reused = start(true);
+        assert.equal(reused.status, 0, reused.stderr);
+        assert.deepEqual(reused.calls, [["ls", "--quiet"], policy, launch]);
+        assert.ok(!existsSync(folder));
+
+        const fresh = start(false);
+        assert.equal(fresh.status, 0, fresh.stderr);
+        assert.ok(fresh.calls[1]?.includes(mountReadOnly(file)));
+        assert.ok(fresh.calls[1]?.includes(mountReadOnly(folder)));
+    });
+
+    it("requests only llama-server on creation and reuse, stopping on policy errors", (t) => {
+        const {id, policy, launch, start} = fixture(t);
+        const first = start(false, 7);
+        assert.equal(first.status, 7, first.stderr);
+        assert.ok(first.stderr.includes(id));
+        assert.deepEqual(first.calls.map(args => args[0]), ["ls", "create", "policy"]);
+        assert.deepEqual(first.calls[2], policy);
+
+        const failed = start(true, null);
+        assert.equal(failed.status, 1, failed.stderr);
+        assert.deepEqual(failed.calls, [["ls", "--quiet"], policy]);
+
+        const retry = start(true, 0);
+        assert.equal(retry.status, 0, retry.stderr);
+        assert.deepEqual(retry.calls, [["ls", "--quiet"], policy, launch]);
     });
 });
 
