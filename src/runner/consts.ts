@@ -1,12 +1,27 @@
 // Shared paths and names used across the harness.
 
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 
 export const root = join(import.meta.dirname, "..", "..");
 export const settings = join(root, "harness", "settings");
 export const artifacts = join(root, "harness", "artifacts");
 export const port = 8080;
-export const name = `opencode-${basename(process.cwd())}`;
+
+const invalidNameChars = /[^a-z0-9]+/g;
+const edgeHyphens = /^-+|-+$/g;
+
+/** Use the physical project path so aliases share a sandbox and equal folder names stay distinct. */
+export function sandboxName(dir: string): string {
+  const path = realpathSync.native(dir);
+  const suffix = createHash("sha256").update(path).digest("hex").slice(0, 16);
+  // sbx permits 63 characters. Reserve space for "oc-", the separator and the suffix.
+  const label = basename(path).toLowerCase().replace(invalidNameChars, "-").slice(0, 43).replace(edgeHyphens, "");
+  return `oc-${label || "project"}-${suffix}`;
+}
+
+export const name = sandboxName(process.cwd());
 
 /** llama-server as the sandbox network policy names it; always allowed. Other hosts come from settings.json. */
 export const llamaHost = `localhost:${port}`;

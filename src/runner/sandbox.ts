@@ -1,23 +1,27 @@
 // sbx sandbox: create it on first run and launch it.
 
-import {spawnSync} from "node:child_process";
+import childProcess from "node:child_process";
 import {lstatSync, mkdirSync, type Stats} from "node:fs";
 import {join, posix, win32} from "node:path";
 import {artifacts, name, sandboxVenv, settings} from "./consts.ts";
 import type {OcProcessInstance} from "./model.ts";
 import {loadSettings, type RunnerSettings, settingsFile} from "./settings.ts";
 
-function testSbxInstance() {
-    const ls = spawnSync("sbx", ["ls"], {
+/** Only a successful names-only listing can establish that a sandbox is missing. */
+export function sandboxExists(): boolean {
+    const ls = childProcess.spawnSync("sbx", ["ls", "--quiet"], {
         stdio: ["inherit", "pipe", "inherit"],
-    })
+        encoding: "utf8",
+    });
 
     if (ls.error) {
-        console.error(`Failed to run sbx: ${ls.error.message}`);
-        process.exit(1);
+        throw new Error(`sbx ls failed: ${ls.error.message}`);
+    }
+    if (ls.status !== 0) {
+        throw new Error(`sbx ls failed (${ls.signal ?? ls.status})`);
     }
 
-    return String(ls.stdout).includes(name);
+    return ls.stdout.split("\n").some(line => line.trim() === name);
 }
 
 /**
@@ -36,28 +40,29 @@ export function asSandboxPath(hostPath: string): string {
 /** Create the sbx sandbox and allow its network hosts if it does not exist yet. */
 export function ensureSandbox(): void {
     const config = loadSettings(); // also when the sandbox exists, so a broken file shows up right away
-    if (!testSbxInstance()) {
-        let args: string[];
-        try {
-            args = buildSbxArgs(config);
-        } catch (e) {
-            let message = e;
-            if (e instanceof Error) {
-                message = e.message;
-            }
-            console.error(`Cannot prepare sandbox mounts with ${settingsFile}: ${message}`);
-            process.exit(1);
+    let args: string[];
+    try {
+        if (sandboxExists()) {
+            return;
         }
-        const created = sbx(args);
-        if (created.kind === 'sync' && created.status !== 0) {
-            process.exit(created.status);
+        args = buildSbxArgs(config);
+    } catch (e) {
+        let message = e;
+        if (e instanceof Error) {
+            message = e.message;
         }
+        console.error(`Cannot prepare sandbox ${name} with ${settingsFile}: ${message}`);
+        process.exit(1);
+    }
+    const created = sbx(args);
+    if (created.kind === 'sync' && created.status !== 0) {
+        process.exit(created.status);
+    }
 
-        const policyArgs = networkPolicyArgs(config.allowedHosts);
-        const allowed = sbx(policyArgs);
-        if (allowed.kind === 'sync' && allowed.status !== 0) {
-            console.error(`Could not set the network policy. Run it yourself: sbx ${policyArgs.join(" ")}`);
-        }
+    const policyArgs = networkPolicyArgs(config.allowedHosts);
+    const allowed = sbx(policyArgs);
+    if (allowed.kind === 'sync' && allowed.status !== 0) {
+        console.error(`Could not set the network policy. Run it yourself: sbx ${policyArgs.join(" ")}`);
     }
 }
 
@@ -175,7 +180,7 @@ function buildSbxArgs(config: RunnerSettings): string[] {
 
 /** Run the sbx CLI synchronously, inheriting stdio unless `inherit` is false. */
 function sbx(args: string[], inherit = true): OcProcessInstance {
-    const process = spawnSync(
+    const process = childProcess.spawnSync(
         "sbx",
         args,
         {stdio: inherit ? "inherit" : ["inherit", "pipe", "inherit"], encoding: "utf8"}

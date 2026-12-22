@@ -1,0 +1,17 @@
+{
+  "allowedHosts": ["pypi.org", "files.pythonhosted.org", "registry.npmjs.org"],
+  "protectedFolders": [
+    ".claude",
+    ".vscode",
+    ".idea",
+    ".husky",
+    ".opencode"
+  ],
+  "protectedFiles": [
+    "CLAUDE.md",
+    ".mcp.json",
+    "opencode.json",
+    "opencode.jsonc",
+    ".pre-commit-config.yaml"
+  ]
+}

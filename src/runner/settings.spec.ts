@@ -6,8 +6,8 @@ import {mkdtempSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {describe, it} from "node:test";
-import {llamaHost} from "./consts.ts";
-import {loadSettings, parseSettings, settingsFile} from "./settings.ts";
+import {llamaHost, settings} from "./consts.ts";
+import {loadSettings, parseSettings} from "./settings.ts";
 
 const builtIn = {allowedHosts: [llamaHost], protectedFolders: [], protectedFiles: []};
 
@@ -80,8 +80,12 @@ describe("loadSettings", () => {
         assert.equal(run.stdout, "");
     });
 
-    it("accepts the tracked settings.json, with PyPI and npm", () => {
-        const hosts = loadSettings(settingsFile).allowedHosts;
-        for (const host of ["pypi.org", "files.pythonhosted.org", "registry.npmjs.org"]) assert.ok(hosts.includes(host));
+    it("loads the tracked example with PyPI, npm and protected tool paths", () => {
+        const example = loadSettings(join(settings, "settings.example.json"));
+        for (const host of [llamaHost, "pypi.org", "files.pythonhosted.org", "registry.npmjs.org"]) {
+            assert.ok(example.allowedHosts.includes(host), host);
+        }
+        assert.ok(example.protectedFolders.includes(".vscode"));
+        assert.ok(example.protectedFiles.includes("opencode.json"));
     });
 });

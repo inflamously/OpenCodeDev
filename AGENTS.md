@@ -9,10 +9,10 @@ Notes for coding agents working on this repo. `README.md` is the user's own docu
 1. Loads `.env` from the repo root.
 2. Starts `llama-server` on `127.0.0.1:8080` if nothing is listening there, then polls `/health`. Its output goes to `llama-server.log` in the repo root (git-ignored); while waiting, `oc` prints new log lines and exits if llama-server dies before it is healthy.
 3. Creates the config if missing (see below).
-4. On the first run in a folder, creates sandbox `opencode-<folder>` and allows network access to llama-server and the hosts in `settings.json` (see Network).
-5. Runs `sbx run --name opencode-<folder>`, forwarding extra args.
+4. On the first run in a folder, creates sandbox `oc-<folder>-<path-hash>` and allows network access to llama-server and the hosts in `settings.json` (see Network).
+5. Runs `sbx run --name oc-<folder>-<path-hash>`, forwarding extra args.
 
-`oc -p "<prompt>" [opencode run flags...]` does the same, but runs `sbx run --name opencode-<folder> -- run <prompt> ...` (`promptArgs()` in `src/runner/sandbox.ts`): `sbx` passes everything after `--` to the agent, and `opencode run` answers without the TUI. Hand-off flow: Claude Code writes a plan to `harness/artifacts/plans/<name>.md`, then `oc -p "Follow the plan in /home/agent/artifacts/plans/<name>.md"`. The example gate rules allow `external_directory` for that folder only. Headless runs cannot answer `ask`, so automated rules should only allow or deny.
+`oc -p "<prompt>" [opencode run flags...]` does the same, but runs `sbx run --name oc-<folder>-<path-hash> -- run <prompt> ...` (`promptArgs()` in `src/runner/sandbox.ts`): `sbx` passes everything after `--` to the agent, and `opencode run` answers without the TUI. Hand-off flow: Claude Code writes a plan to `harness/artifacts/plans/<name>.md`, then `oc -p "Follow the plan in /home/agent/artifacts/plans/<name>.md"`. The example gate rules allow `external_directory` for that folder only. Headless runs cannot answer `ask`, so automated rules should only allow or deny.
 
 Subcommands skip all of the above:
 
@@ -50,7 +50,8 @@ Subcommands skip all of the above:
 │   ├── settings/                 # mounted read-only at /home/agent/custom-oc
 │   │   ├── AGENTS.md             # global rules
 │   │   ├── opencode.config.jsonc # user config (git-ignored, generated once)
-│   │   ├── settings.json         # runner settings: allowed hosts, protected paths
+│   │   ├── settings.example.json # starter hosts and protected paths
+│   │   ├── settings.json         # personal runner settings (git-ignored)
 │   │   ├── gates.json            # gate rules (git-ignored, written by `oc gate`)
 │   │   ├── gates.example.json    # safe read-only rules to copy to gates.json
 │   │   ├── lib/
@@ -74,6 +75,14 @@ Subcommands skip all of the above:
 
 `oc.ts` stays at the root as the `bin` entry and only wires things together; logic lives in `src/runner/` and `src/cli/`. Imports between `.ts` files must use the explicit `.ts` extension (Node type stripping does not rewrite specifiers).
 
+## Sandbox identity
+
+`sandboxName()` in `src/runner/consts.ts` resolves the project directory with `realpathSync.native()`. It uses a lowercase folder label and the first 16 hexadecimal digits of the absolute path's SHA-256 hash. The label is at most 43 characters so the full name fits the 63-character limit. Different projects named `app` get distinct names. Directory aliases resolve to the same project. Moving a project changes its name.
+
+`sandboxExists()` in `src/runner/sandbox.ts` matches one complete line from `sbx ls --quiet`. Discovery errors stop startup. The runner uses the same name for creation, network policy and launch. The name identifies a path. Reusing the same path for a different checkout or changing settings can still require a fresh sandbox.
+
+The first run after upgrading creates a new sandbox. Legacy `opencode-<folder>` sandboxes and their private files remain intact. Reinstall sandbox-local dependencies in the new sandbox as needed. Use `sbx ls --quiet` to see the actual names.
+
 ## Sandbox mounts
 
 | Host | Sandbox | Mode |
@@ -87,11 +96,11 @@ Subcommands skip all of the above:
 
 The `.git` mount sits on top of the read/write workspace (`gitMountArgs()` in `src/runner/sandbox.ts`). Git commands that read (log, diff, status) still work; any write to `.git` fails, also from code the agent runs, so it cannot plant hooks or change config. It is skipped with a warning when `.git` is missing or is a file (worktree). Sandboxes created before this mount must be recreated.
 
-The editable defaults in `settings.json` cover files and folders that Claude Code, IDEs, Git hooks and OpenCode load on the host. At `sbx create`, `hostPathMountArgs()` in `src/runner/sandbox.ts` creates missing configured folders and mounts them read-only. This blocks new files inside them. Missing files stay absent because even an empty file can change how a host tool behaves. Nested `.git` folders are not mounted. Single-file mounts go stale when a host editor replaces the file (see Config), so the agent may see an older `CLAUDE.md` until the sandbox is recreated.
+The paths in `settings.example.json` cover files and folders that Claude Code, IDEs, Git hooks and OpenCode load on the host. At `sbx create`, `hostPathMountArgs()` in `src/runner/sandbox.ts` creates missing configured folders and mounts them read-only. This blocks new files inside them. Missing files stay absent because even an empty file can change how a host tool behaves. Nested `.git` folders are not mounted. Single-file mounts go stale when a host editor replaces the file (see Config), so the agent may see an older `CLAUDE.md` until the sandbox is recreated.
 
 ## Network
 
-The sandbox reaches `localhost:8080` (llama-server, built in as `llamaHost` in `src/runner/consts.ts`) and the `allowedHosts` in `harness/settings/settings.json`: `pypi.org` and `files.pythonhosted.org` (PyPI), `registry.npmjs.org` (npm). `ensureSandbox()` allows them once, right after `sbx create`, for that sandbox only. Sandboxes created before a change must be recreated, or allowed by hand with `sbx policy allow network --sandbox opencode-<folder> <hosts>`.
+The runner allows `localhost:8080` (llama-server, built in as `llamaHost` in `src/runner/consts.ts`) and the `allowedHosts` in `harness/settings/settings.json`. The example adds `pypi.org` and `files.pythonhosted.org` (PyPI) and `registry.npmjs.org` (npm). `ensureSandbox()` allows them once, right after `sbx create`, for that sandbox only. Recreate existing sandboxes to apply changes.
 
 A bad package may harm the sandbox but must not reach the host, so installed packages stay out of the shared workspace where possible:
 
@@ -100,7 +109,11 @@ A bad package may harm the sandbox but must not reach the host, so installed pac
 
 ## Runner settings
 
-`harness/settings/settings.json` (tracked) holds the policy a user may want to change. `src/runner/settings.ts` reads it at the start of `ensureSandbox()`.
+`src/runner/settings.ts` reads the git-ignored `harness/settings/settings.json` at the start of `ensureSandbox()`. To use the tracked example on a fresh checkout, copy it before the first run. Keep any existing personal settings.
+
+```sh
+cp -n harness/settings/settings.example.json harness/settings/settings.json
+```
 
 | Key | Controls |
 | --- | --- |
@@ -124,7 +137,7 @@ A bad package may harm the sandbox but must not reach the host, so installed pac
 - `opencode.template.jsonc` (tracked) is the template. `__CUSTOM_OC_INPUT_CTX__` / `__CUSTOM_OC_OUTPUT_CTX__` are replaced with `CUSTOM_OC_LLAMA_INPUT_CONTEXT` / `CUSTOM_OC_LLAMA_OUTPUT_CONTEXT` from `.env`. Placeholder and key names live in `templateKeys` / `envKeys` in `src/runner/consts.ts`.
 - `src/runner/config.ts` → `ensureConfig()` creates `harness/settings/opencode.config.jsonc` from the template **only if it does not exist**. It is the user's customizable config: git-ignored and never overwritten. Deleting it regenerates it.
 - `OPENCODE_CONFIG=/home/agent/custom-oc/opencode.config.jsonc`. Do not mount the config as a single file: single-file bind mounts go stale when an editor replaces the file (new inode). Keep it inside the folder-mounted `harness/settings`.
-- Sandbox mounts and env are fixed at `sbx create`. Changing them requires removing and recreating `opencode-<folder>` sandboxes.
+- Sandbox mounts and env are fixed at `sbx create`. Recreate the affected sandbox to apply changes.
 
 ## Rules
 

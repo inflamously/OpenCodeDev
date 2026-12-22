@@ -26,8 +26,8 @@ rule can limit it. Only the sandbox does (see the [gate threat model](../gate.md
 - `python -m venv`: it copies the interpreter and the bundled pip into the folder. It runs no
   project code and needs no network.
 - `pip install`, `uv sync`: they download from PyPI. Building a source package runs its
-  `setup.py` or build backend, which is any code. The sandbox reaches PyPI
-  (`pypi.org`, `files.pythonhosted.org`), so installs work.
+  `setup.py` or build backend, which is any code. The [example runner settings](../gate.md#runner-settings)
+  allow both PyPI hosts (`pypi.org` and `files.pythonhosted.org`).
 
 ## Decision
 

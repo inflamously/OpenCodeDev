@@ -1,13 +1,71 @@
 // Tests for sandbox helpers. Run with `node --test src/runner/sandbox.spec.ts`.
 
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import {existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {describe, it} from "node:test";
-import {name} from "./consts.ts";
+import {name, sandboxName} from "./consts.ts";
 import {parseSettings} from "./settings.ts";
-import {asSandboxPath, hasGitMount, hostPathMountArgs, mountReadOnly, networkPolicyArgs} from "./sandbox.ts";
+import {asSandboxPath, hasGitMount, hostPathMountArgs, mountReadOnly, networkPolicyArgs, sandboxExists} from "./sandbox.ts";
+
+describe("sandboxName", () => {
+    it("separates same-named projects and reuses a project through a directory alias", (t) => {
+        const base = mkdtempSync(join(tmpdir(), "oc-name-"));
+        t.after(() => rmSync(base, {recursive: true, force: true}));
+        const first = join(base, "one", "app");
+        const second = join(base, "two", "app");
+        const alias = join(base, "alias");
+        mkdirSync(first, {recursive: true});
+        mkdirSync(second, {recursive: true});
+        symlinkSync(first, alias, "junction");
+
+        assert.match(sandboxName(first), /^oc-app-[a-f0-9]{16}$/);
+        assert.notEqual(sandboxName(first), sandboxName(second));
+        assert.equal(sandboxName(first), sandboxName(alias));
+        assert.equal(name, sandboxName(process.cwd()));
+    });
+
+    it("keeps long and non-ASCII folder names within sbx naming limits", (t) => {
+        const base = mkdtempSync(join(tmpdir(), "oc-name-"));
+        t.after(() => rmSync(base, {recursive: true, force: true}));
+        for (const folder of ["My Project_v2.0", "測試", "test".repeat(20)]) {
+            const dir = join(base, folder);
+            mkdirSync(dir);
+            const id = sandboxName(dir);
+            assert.match(id, /^oc-[a-z0-9-]+-[a-f0-9]{16}$/);
+            assert.ok(id.length <= 63);
+        }
+    });
+});
+
+describe("sandboxExists", () => {
+    it("requests only names and matches a full line with Windows line endings", (t) => {
+        const spawn = t.mock.method(childProcess, "spawnSync", () => ({
+            status: 0, stdout: `other\r\n${name}\r\n`,
+        }));
+        assert.equal(sandboxExists(), true);
+        assert.deepEqual(spawn.mock.calls[0]?.arguments.slice(0, 2), ["sbx", ["ls", "--quiet"]]);
+    });
+
+    it("ignores partial matches and folder-only legacy names", (t) => {
+        t.mock.method(childProcess, "spawnSync", () => ({
+            status: 0, stdout: `${name}-other\nother-${name}\nopencode-app\n`,
+        }));
+        assert.equal(sandboxExists(), false);
+    });
+
+    it("rejects unsuccessful discovery even if it printed a matching name", (t) => {
+        t.mock.method(childProcess, "spawnSync", () => ({status: 9, stdout: name}));
+        assert.throws(sandboxExists, /sbx ls failed.*9/);
+    });
+
+    it("reports startup errors when sbx cannot run", (t) => {
+        t.mock.method(childProcess, "spawnSync", () => ({error: new Error("ENOENT")}));
+        assert.throws(sandboxExists, /sbx ls failed.*ENOENT/);
+    });
+});
 
 describe("asSandboxPath", () => {
     it("turns a Windows path into the sbx path", () => {

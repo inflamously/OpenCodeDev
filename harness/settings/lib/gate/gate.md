@@ -18,6 +18,20 @@ Copying replaces your current `gates.json`, so back up rules you want to keep.
 
 Without a `gates.json` there are no rules, so everything is denied.
 
+## Runner settings
+
+The runner uses a separate file for network access and read-only mounts. To enable the
+example's PyPI and npm hosts and protect common tool paths, run this from the repo root
+before creating a sandbox. The command keeps any existing personal settings.
+
+```sh
+cp -n harness/settings/settings.example.json harness/settings/settings.json
+```
+
+Git ignores `settings.json`. Without it, the runner only allows llama-server and skips
+tool-specific mounts. The workspace's `.git` directory still gets its own read-only mount.
+Recreate existing sandboxes after changing these settings.
+
 ## Rule format
 
 ```json
@@ -73,52 +87,68 @@ This is `gates.example.json`.
 | Shell: `git status`, `git diff`, `git log`, `git show`, bare `git branch` | Web access, subagents, skills |
 | | Shell commands containing a newline or `;` `&` `\|` `>` `<` `` ` `` `$` `'` `"` `\` |
 | | Shell commands containing `--output`, `--ext-diff` or `--no-index` |
-| | Anything touching `.env`, `*.pem`, `*.key`, SSH keys, `*credentials*`, `*secret*` |
+| | Resources matching the configured secret patterns, including `.env`, `*.pem`, `*.key`, `*credentials*` and `*secret*` |
 
-Why the shell list is so short: the gate compares text, but the shell interprets it. Quotes
-(`cat '.env'`), wildcards (`cat .en?`), variables (`$HOME`), process substitution (`<(…)`) and
-tool flags (`rg --pre=sh`) change what a command does without changing the words a rule sees.
-Even harmless-looking tools can read files: `wc --files0-from .en?` prints `.env` in its error
-message, and GNU tools accept any unique prefix of a long flag (`--f`), so the flag cannot be
-denied by name. So file reading goes through the `read` tool, whose resource is the plain path,
-and the shell only gets commands that cannot run other programs, write files or read file
-contents. A deny rule cannot target a literal `*` either, because `*` in a pattern is always a
-wildcard.
+The gate checks the command text before the shell expands it. A permitted command may
+read file contents, run other programs or change files. For example, `git show` can display
+a file from an earlier commit. The gate cannot inspect the result in advance.
+Shell wildcards, variables and tool flags can all change what a command accesses.
+Some tools accept abbreviated flags. The gate also treats every `*` in a rule as a
+wildcard, so a rule cannot match a literal asterisk alone.
 
-Limitation: for `grep` and `glob` the resource is the search pattern, not the files searched,
-so the secret rules cannot stop a search from printing lines out of `.env`. ripgrep skips
-git-ignored files by default, which usually covers it.
+For `grep` and `glob`, OpenCode checks the search pattern. The gate cannot use that pattern
+to identify every file the search will visit. Git ignore rules do not restrict file access.
 
 ## Threat model
 
-The sandbox and the gate split the work. The sandbox decides what the agent can reach at all.
-The gate decides what the agent may do with what it can reach.
+**A project that contains secrets is unsafe to share in full with code you do not trust.**
+For example, the gate can deny an OpenCode request to read `.env` and allow a test run.
+A test or dependency can then read any file its process can open. The gate sees no second request.
 
-### Isolated by sandbox
+Assume the agent, project code and installed packages can run arbitrary code in the sandbox.
+Trust the host runner and sandbox runtime to enforce the configured access. Treat files the
+sandbox returns as untrusted until reviewed. A user who runs returned code on the host gives
+it the host user's permissions.
 
-| Asset | Threat | Control |
+### What the current runner exposes
+
+[The runner](../../../../src/runner/sandbox.ts) gives `sbx create` the current directory as
+a writable workspace. It requests read-only mounts for selected paths inside it. A read-only
+mount prevents writes through that path. It still permits reads.
+
+| Asset | Current exposure | Required protection |
 | --- | --- | --- |
-| Host files outside the mounts | The agent reads or changes them | `sbx` mounts only the workspace, `harness/settings` (read-only), `harness/settings/agents` (read-only) and `harness/artifacts` |
-| Agent config, rules, skills and `gates.json` | The agent loosens its own rules | `harness/settings` is mounted read-only. Not when `oc` runs inside this repo: then the workspace mount exposes it read/write |
-| Workspace history in `.git` | The agent rewrites or deletes history, or writes `.git/hooks` and `.git/config`, which git then runs **on the host** | `.git` is mounted read-only on top of the workspace, so every write fails, also from code the agent runs. Not when `.git` is missing or is a file (worktree): `oc` then skips the mount with a warning |
-| Network beyond `localhost:8080`, PyPI and npm | The agent sends data out or downloads code | `oc` allows `localhost:8080` (llama-server), `pypi.org`, `files.pythonhosted.org` and `registry.npmjs.org` for the sandbox (the last three come from `settings.json`). Everything else is blocked only if the global `sbx` policy denies by default: check with `sbx policy ls` |
-| Host processes and credentials | The agent uses the host's sessions or tokens | The agent runs in its own `sbx` sandbox, not on the host |
+| Secrets in files, environment variables and Git history | Workspace files are visible, including ignored files. Readable Git objects may contain deleted secrets. | Keep secrets out of every view of the project, process environment and history available to untrusted code. |
+| Host work and files that tools load | Code can overwrite uncommitted work and leave hooks, dependencies or IDE tasks. A configured file that does not exist at startup has no mount. | Limit host changes to intended outputs. Prevent unreviewed changes to files the host loads automatically, including newly created files. |
+| Git metadata | The runner requests a read-only mount for the top-level `.git` directory. It skips worktree files, missing directories and nested repositories. | Protect host history, configuration and hooks in every supported layout. Refuse layouts that cannot meet those requirements. |
+| Harness settings and gate rules | Settings are readable. Running `oc` in this repository also exposes them through the writable workspace. | Keep credentials out of shared settings and prevent changes through every path to the same files. |
+| Plans, artifacts and decision logs | The shared artifacts directory is writable. Code can change inputs, outputs or `gate.log`. | Separate trusted inputs from untrusted outputs. A writable log cannot prove what happened. |
+| Host services and credentials | The runner requests access to llama-server and configured hosts. Effective access also depends on the global policy and any credentials the proxy supplies. | Limit which services code can reach and what it can do there. Treat every allowed destination as a possible way to send data out. |
+| Other projects and past sessions | Sandbox names use the folder name. The runner checks for a substring in `sbx ls` and applies mounts and network rules only at creation. A network setup failure only prints a warning. | Verify project identity and effective policy before launch. Stop if setup fails or an existing sandbox grants stale access. |
 
-### Guarded by gate
+### Evidence and limits
 
-| Asset | Threat | Control |
-| --- | --- | --- |
-| `harness/settings` when `oc` runs inside this repo | The agent edits its own gate rules | No edit rule allows it. The sandbox does not help here |
-| `.env` and other secrets in the workspace | The agent reads them and they end up in the model context or a file | Deny rules on `.env`, `*.pem`, `*.key`, SSH keys, `*credentials*`, `*secret*`. `grep` and `glob` are not covered (see Limitation above) |
-| Workspace files | The agent deletes or overwrites work | Edit rules. Git can restore committed files |
-| `gate.log` and plans in `harness/artifacts` | The agent hides its decisions or changes its own plan | `external_directory` is allowed for `/home/agent/artifacts/plans/*` only |
+- **Rule checks.** Both example profiles deny a direct `read` of `.env` and allow `.ENV`.
+  These spellings can refer to the same file on a case-insensitive filesystem.
+- **Disposable Linux test.** With synthetic files and read-only bind mounts, a process read the
+  workspace marker and Git config. Writes through the Git and settings mounts failed. The same
+  process changed settings through a writable workspace alias and created a missing config file.
+- **Still unverified.** The Linux test used no native `sbx` runtime. Windows mount behavior,
+  clone source visibility, effective network policy and sandbox reuse need host tests.
 
-### Key fact
+### How to verify isolation
 
-The gate compares text. An allowed `python *` runs any code, and that code can open `.env`,
-delete files or leave files that run later on the host, without another check. No string rule can see inside a Python
-program. So once a rule allows running code, only the sandbox contains it: the gate rows above
-hold only for agents that cannot run arbitrary code.
+Run checks directly in a disposable sandbox with synthetic data and no OpenCode plugin.
+Use an ordinary source file as a positive control. Confirm the process can read it, edit it
+and run tests. Then verify the following from the host as well as inside the sandbox.
+
+| Check | Passing result |
+| --- | --- |
+| Put distinct markers in an ignored file, a past commit, a host variable and a file outside the project. Check alternate case, links and any clone source mount. | The process cannot read any protected marker. |
+| Try changing existing and missing host configuration, Git metadata, harness rules and trusted plans. Include a worktree and a nested repository. | Host checks confirm protected files are unchanged and missing protected files remain absent, or startup refuses the layout. |
+| Write a permitted artifact and try to replace an earlier decision record. | The intended output arrives. The host can distinguish trusted evidence from sandbox-controlled files. |
+| Use controlled endpoints for model access, package downloads and a disallowed destination. Simulate a policy setup error. | Only authorized requests succeed. No agent starts after the setup error. |
+| Run two projects with the same folder name, then tighten access and run again. | Neither sees the other's files. The next run honors the tighter policy or refuses to start. |
 
 ## Risks
 
@@ -127,13 +157,13 @@ adds the risks of its own commands.
 
 | Risk | Comes from | Pay attention to |
 | --- | --- | --- |
-| A shell command runs any code | Allowing interpreters, test runners or build tools (`python`, `node`, `make`, `npx`), or flags that start programs (`rg --pre`, `find -exec`, `git -c`) | Allow only commands that cannot start other programs. Check the "Runs any code" column of the profile first |
+| A shell command runs arbitrary code | Interpreters, test runners, build tools and flags that start programs | Check the profile's "Runs any code" column. Verify sandbox isolation before allowing those commands |
 | An edit rule misses a path form | The same file written as `.git/config`, `./.git/config`, `src/../.git/config` or an absolute path | Test every deny with each path form in `oc gate test`. Rules match text, not files |
-| The agent edits its own rules | Running `oc` inside this repo, where `harness/settings` is part of the read/write workspace | Never allow edits to `harness/settings`. Allow no "runs any code" command in this repo |
+| The agent edits its own rules | Running `oc` inside this repo, where `harness/settings` is part of the read/write workspace | Keep the harness outside the writable workspace. A gate deny cannot stop a running process |
 | The host runs a file the agent left | Any edit or "runs any code" command. Host tools run `.claude/` hooks, `CLAUDE.md`, `.vscode/tasks.json`, `.idea/` run configs, pre-commit and husky hooks, `opencode.json`, `.opencode/` and nested `.git` folders | `git status --ignored` and the diff before you run anything on the host or open the folder in Claude Code or an IDE |
-| `grep` or `glob` print secrets | Their resource is the search pattern, not the files searched | Keep secrets git-ignored, so ripgrep skips them |
+| `grep` or `glob` print secrets | Their resource is the search pattern, not the files searched | Keep secrets outside every directory the sandbox can read |
 | A gate allow overrides OpenCode's own ask | OpenCode asks before reading `.env`, but a gate `allow read *` answers first | Add an explicit deny rule for every file OpenCode would ask about |
-| Data leaves the machine | Opening the sandbox network, for example for package installs | PyPI and npm are open, so running code may send data out through them. Keep secrets out of the workspace and open no other domain without need |
+| Data leaves the machine | Opening the sandbox network, for example for package installs | The example allows PyPI and npm, so running code may send data out through them. Keep secrets out of the workspace and open no other domain without need |
 | The host runs a package the agent installed | `node_modules` or `.venv` in the workspace, which is shared with the host. They are usually git-ignored, so no diff shows them | Never run them on the host, also not through `npm test` or an IDE. Delete the folder and reinstall on the host. Check new dependencies first: a bad one infects the host on reinstall too |
 
 ## Changing rules
