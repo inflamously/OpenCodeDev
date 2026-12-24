@@ -10,9 +10,10 @@ Notes for coding agents working on this repo. `README.md` is the user's own docu
 2. Starts `llama-server` on `127.0.0.1:8080` if nothing is listening there, then polls `/health`. Its output goes to `llama-server.log` in the repo root (git-ignored); while waiting, `oc` prints new log lines and exits if llama-server dies before it is healthy.
 3. Creates the config if missing (see below).
 4. Creates sandbox `oc-<folder>-<path-hash>` if missing and requests access to llama-server on each launch (see Network).
-5. Runs `sbx run --name oc-<folder>-<path-hash>`, forwarding extra args.
+5. Checks the workspace's OpenCode service for the active Gate server plugin. An unsuccessful check exits with status 1 before launching a session.
+6. Runs `sbx run --name oc-<folder>-<path-hash>`, forwarding extra args and monitoring Gate until the client exits.
 
-`oc -p "<prompt>" [opencode run flags...]` does the same, but runs `sbx run --name oc-<folder>-<path-hash> -- run <prompt> ...` (`promptArgs()` in `src/runner/sandbox.ts`): `sbx` passes everything after `--` to the agent, and `opencode run` answers without the TUI. Hand-off flow: Claude Code writes a plan to `harness/artifacts/plans/<name>.md`, then `oc -p "Follow the plan in /home/agent/artifacts/plans/<name>.md"`. The example gate rules allow `external_directory` for that folder only. Headless runs cannot answer `ask`, so automated rules should only allow or deny.
+`oc -p "<prompt>" [opencode run flags...]` does the same, but runs `sbx run --name oc-<folder>-<path-hash> -- run <prompt> ...` (`promptArgs()` in `src/runner/sandbox.ts`): `sbx` passes everything after `--` to the agent, and `opencode run` answers without the TUI. Hand-off flow: Claude Code writes a plan to `harness/artifacts/plans/<name>.md`, then `oc -p "Follow the plan in /home/agent/artifacts/plans/<name>.md"`. For this handoff, configure the necessary plan directory and read permissions. Headless runs cannot answer `ask`, so automated rules should only allow or deny.
 
 Subcommands skip all of the above:
 
@@ -37,7 +38,8 @@ Subcommands skip all of the above:
 │   │       ├── screen.ts         # ANSI helpers
 │   │       ├── keys.ts
 │   │       └── views/
-│   │           └── permissions.ts
+│   │           ├── permissions.ts
+│   │           └── requests.ts
 │   └── runner/                   # steps of the oc run pipeline
 │       ├── consts.ts             # paths, port, sandbox name
 │       ├── env.ts                # .env loading, required env vars
@@ -45,6 +47,7 @@ Subcommands skip all of the above:
 │       ├── settings.ts           # protected paths from settings.json
 │       ├── model.ts              # shared process result type
 │       ├── config.ts             # user config from template
+│       ├── gate.ts               # check Gate at startup and while the client runs
 │       └── sandbox.ts            # sbx create/run
 ├── harness/
 │   ├── settings/                 # mounted read-only at /home/agent/custom-oc
@@ -53,7 +56,7 @@ Subcommands skip all of the above:
 │   │   ├── settings.example.json # starter protected paths
 │   │   ├── settings.json         # personal runner settings (git-ignored)
 │   │   ├── gates.json            # gate rules (git-ignored, written by `oc gate`)
-│   │   ├── gates.example.json    # safe read-only rules to copy to gates.json
+│   │   ├── gates.example.json    # empty list, default ask
 │   │   ├── lib/
 │   │   │   └── gate/             # gate engine, shared by plugin, CLI and TUI
 │   │   │       ├── gate.md       # gate rules explained for humans
@@ -149,14 +152,16 @@ OpenCode loads rules from:
 
 ## Gate
 
-Deny-by-default control over what agents may do, built on OpenCode V2 permissions.
+OpenCode owns the live permission prompt. The host manages one personal rule file.
 
-- The config's base permission rule is `* * ask`. OpenCode runs plugin `evaluate` hooks for `allow` and `ask` decisions (a configured `deny` is final and skips hooks), so every check reaches the gate. If the plugin fails to load, everything falls back to asking the user.
-- `harness/settings/plugins/gate/index.ts` registers `ctx.permission.hook("evaluate")` and sets the effect from `decide()`. Errors (e.g. malformed `gates.json`) deny. Denials carry a message the model sees.
-- `harness/settings/lib/gate/` is the single engine: rule loading, matching, decision, logging. It lives under `harness/settings` so the sandbox can import it; the host CLI and TUI import it from there too (via `index.ts`). It must stay dependency-free and use erasable TS only (no enums, namespaces or constructor parameter properties).
-- Rules: `harness/settings/gates.json` (git-ignored; `gates.example.json` is a tracked read-only starting point), an array of `{ action, resource, effect, agent? }`. Same semantics as OpenCode permissions: whole-value `*`/`?` wildcards, trailing ` *` also matches the bare command, last match wins per resource, any deny across resources denies. No match → deny. Missing file → no rules. Re-read on every check, so `oc gate` edits apply live.
-- Decision log: JSON lines in `harness/artifacts/gate.log` (`/home/agent/artifacts/gate.log` in the sandbox). Paths in `lib/gate/index.ts` resolve relative to the file so they work on both sides.
-- A gate `allow` overrides OpenCode's own `ask` defaults (e.g. `.env` reads); add explicit deny rules for those.
+- The template sets OpenCode's base permission to `allow` and denies `experimental.permission.save` to disable native approval storage and replay. Native denials skip the hook.
+- Before each launch, [requireGate](src/runner/gate.ts) uses `sbx exec` to query `opencode api plugin.list` for the working directory. Require an active local server plugin named `gate` at `/home/agent/custom-oc/plugins/gate`. The [plugin](harness/settings/plugins/gate/index.ts) must await permission hook registration during setup. An empty inventory during startup gets up to 15 seconds.
+- During a run, `monitorGate` checks again one second after each response. A failed check, empty inventory or three-second timeout ends the client with an error. Because the service can outlive a client, `interruptWorkspace` also requests interruption of all active sessions in the checked directory. It reports failures if the service cannot confirm the interruption. Polling leaves a window for unchecked calls. Direct OpenCode launches skip monitoring.
+- The plugin replaces incoming allows and asks with the gate decision. Unmatched requests always ask, including with older configs and saved project approvals. Invalid rules deny.
+- The [gate library](harness/settings/lib/gate/) is shared by the plugin, CLI and TUI. Keep it dependency-free and use erasable TypeScript.
+- The plugin reads `harness/settings/gates.json` on every check. A missing file means no rules. Each entry has `action`, `resource`, `effect` and optional `agent` and `exact` fields. The last matching rule wins per resource. Across resources, deny takes priority over ask, then allow.
+- The CLI and TUI use the same default of `ask`. The [gate guide](harness/settings/lib/gate/gate.md) explains patterns and saved rules.
+- The plugin logs checks to `harness/artifacts/gate.log` (`/home/agent/artifacts/gate.log` in the sandbox). Treat these as untrusted history. Never use a log entry alone as approval.
 
 ## TUI
 
@@ -164,7 +169,7 @@ Deny-by-default control over what agents may do, built on OpenCode V2 permission
 
 - Each tab is a `View` (`src/cli/tui/view.ts`): `render(width, height)` returns body lines that already fit, `key()` returns whether to redraw, `status()`/`hints` feed the footer, `dispose()` releases watchers. Register new views in the `views` array in `src/cli/tui/index.ts`.
 - Global keys: `1-9`/Tab switch tabs, `q`/Ctrl-C quit. View keys are listed in its `hints`.
-- Permissions view: rules from `gates.json` with the implicit default deny as the last row; watches the file and redraws on change; shows parse errors instead of rules.
+- Permissions shows live rules and the default ask. Requests lets the user optionally save an exact allow or deny for future checks across projects. Neither tab answers a live prompt.
 - Color helpers in `screen.ts` reset only their own attribute so they nest inside the inverse selection row; `fit()` works on plain text, so pad/truncate before coloring.
 
 ## Sandbox safety

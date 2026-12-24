@@ -4,6 +4,21 @@ import { keys } from "./keys.ts";
 import { bold, dim, draw, enter, fit, inverse } from "./screen.ts";
 import type { View } from "./view.ts";
 import { PermissionsView } from "./views/permissions.ts";
+import { RequestsView } from "./views/requests.ts";
+
+function tabBar(views: View[], active: number): string {
+  const tabs = views.map((view, i) => {
+    const label = ` ${i + 1} ${view.title} `;
+    return i === active ? inverse(bold(label)) : dim(label);
+  });
+  return `${bold(" oc harness ")} ${tabs.join(" ")}`;
+}
+
+function footer(view: View, tabCount: number, width: number): string {
+  const status = view.status();
+  const hints = `${view.hints} · 1-${tabCount} tab · q quit`;
+  return `${status}  ${dim(fit(hints, width - visible(status) - 2))}`;
+}
 
 /** Run the TUI until the user quits; resolves with the exit code. */
 export function tui(): Promise<number> {
@@ -13,7 +28,7 @@ export function tui(): Promise<number> {
     return Promise.resolve(1);
   }
 
-  const views: View[] = [new PermissionsView(() => render())];
+  const views: View[] = [new PermissionsView(render), new RequestsView(render)];
   let active = 0;
 
   const leave = enter(stdout);
@@ -27,25 +42,19 @@ export function tui(): Promise<number> {
 
   function render(): void {
     const width = stdout.columns;
-    const view = views[active];
-    const tabs = views.map((v, i) => {
-      const label = ` ${i + 1} ${v.title} `;
-      return i === active ? inverse(bold(label)) : dim(label);
-    });
-    const body = view.render(width, bodyHeight());
-    while (body.length < bodyHeight()) body.push("");
-    const hints = `${view.hints} · 1-${views.length} tab · q quit`;
-    const status = view.status();
-    const footer = `${status}  ${dim(fit(hints, Math.max(0, width - visible(status) - 2)))}`;
-    draw(stdout, [`${bold(" oc harness ")} ${tabs.join(" ")}`, "", ...body.slice(0, bodyHeight()), footer]);
+    const height = bodyHeight();
+    const view = views[active]!;
+    const body = view.render(width, height).slice(0, height);
+    while (body.length < height) {
+      body.push("");
+    }
+    draw(stdout, [tabBar(views, active), "", ...body, footer(view, views.length, width)]);
   }
 
   return new Promise((resolve) => {
-    const onResize = () => render();
-
     function quit(): void {
       stdin.off("data", onKey);
-      stdout.off("resize", onResize);
+      stdout.off("resize", render);
       views.forEach((v) => v.dispose());
       stdin.setRawMode(false);
       stdin.pause();
@@ -54,21 +63,22 @@ export function tui(): Promise<number> {
     }
 
     function onKey(key: string): void {
-      if (key === "q" || key === keys.ctrlC) return quit();
-      if (key === "\t") {
-        active = (active + 1) % views.length;
-        return render();
+      if (key === "q" || key === keys.ctrlC) {
+        return quit();
       }
       const n = Number(key);
-      if (Number.isInteger(n) && n >= 1 && n <= views.length) {
+      if (key === "\t") {
+        active = (active + 1) % views.length;
+      } else if (Number.isInteger(n) && n >= 1 && n <= views.length) {
         active = n - 1;
-        return render();
+      } else if (!views[active]!.key(key, bodyHeight())) {
+        return;
       }
-      if (views[active].key(key, bodyHeight())) render();
+      render();
     }
 
     stdin.on("data", onKey);
-    stdout.on("resize", onResize);
+    stdout.on("resize", render);
     render();
   });
 }

@@ -155,6 +155,63 @@ describe("hostPathMountArgs", () => {
     });
 });
 
+interface StartOptions {
+    existing?: boolean;
+    policyStatus?: number | null;
+    replies?: {status: number; stdout: string}[];
+    args?: string[];
+    exitStatus?: number | null;
+}
+
+function ok(data: unknown) {
+    return {status: 0, stdout: JSON.stringify(data)};
+}
+
+// The child imports the runner from a disposable copy so process.exit and cwd are isolated.
+const fakeClient = `
+import childProcess from "node:child_process";
+import {EventEmitter} from "node:events";
+import {ensureSandbox, runSandbox} from "../src/runner/sandbox.ts";
+import {name} from "../src/runner/consts.ts";
+const {existing, policyStatus, replies, args, exitStatus} = JSON.parse(process.argv[1]);
+const record = args => console.log(JSON.stringify(args));
+
+childProcess.spawnSync = (command, args) => {
+    record(args);
+    if (args[0] === "ls" && existing) {
+        return {status: 0, stdout: name};
+    }
+    if (args[0] === "policy") {
+        return {status: policyStatus};
+    }
+    return {status: 0, stdout: ""};
+};
+childProcess.execFile = (command, args, options, callback) => {
+    record(args);
+    const reply = replies.shift();
+    if (reply?.status !== 0) {
+        callback(new Error("sbx exec failed"));
+        return;
+    }
+    callback(null, {stdout: reply.stdout});
+};
+childProcess.spawn = (command, args) => {
+    record(args);
+    const client = new EventEmitter();
+    client.pid = 123;
+    client.kill = () => {
+        record(["kill"]);
+        client.emit("exit", null);
+    };
+    if (exitStatus !== null) {
+        process.nextTick(() => client.emit("exit", exitStatus));
+    }
+    return client;
+};
+ensureSandbox();
+process.exitCode = await runSandbox(args);
+`;
+
 describe("sandbox setup", () => {
     // Run the real startup path in a disposable project, recording sbx calls instead of launching OpenCode.
     function fixture(t: TestContext) {
@@ -170,46 +227,41 @@ describe("sandbox setup", () => {
 
         const id = sandboxName(project);
         const policy = ["policy", "allow", "network", "--sandbox", id, "localhost:8080"];
+        const directory = asSandboxPath(project);
+        const probe = ["exec", "--no-progress", "--workdir", directory, id,
+            "opencode", "api", "plugin.list", "--header", `x-opencode-directory:${encodeURIComponent(directory)}`];
+        const active = {
+            id: "gate", source: {type: "local", path: "/home/agent/custom-oc/plugins/gate"},
+            features: {server: true}, state: {status: "active"},
+        };
+        const ready = {location: {directory}, data: [active]};
         const launch = ["run", "--name", id];
-        function start(existing: boolean, policyStatus: number | null = 0) {
-            const code = `
-                import childProcess from "node:child_process";
-                import {ensureSandbox, runSandbox} from "../src/runner/sandbox.ts";
-                import {name} from "../src/runner/consts.ts";
-                childProcess.spawnSync = (command, args) => {
-                    console.log(JSON.stringify(args));
-                    if (args[0] === "ls" && ${existing}) {
-                        return {status: 0, stdout: name};
-                    }
-                    if (args[0] === "policy") {
-                        return {status: ${policyStatus}};
-                    }
-                    return {status: 0, stdout: ""};
-                };
-                ensureSandbox();
-                runSandbox([]);
-            `;
-            const result = childProcess.spawnSync(process.execPath, ["--input-type=module", "-e", code], {
-                cwd: project, env: {...process.env, HOME: home, USERPROFILE: home}, encoding: "utf8",
+
+        function start(overrides: StartOptions = {}) {
+            const options = JSON.stringify({
+                existing: true, policyStatus: 0, replies: [ok(ready)], args: [], exitStatus: 0, ...overrides,
+            });
+            const result = childProcess.spawnSync(process.execPath, ["--input-type=module", "-e", fakeClient, options], {
+                cwd: project, env: {...process.env, HOME: home, USERPROFILE: home}, encoding: "utf8", timeout: 8000,
             });
             const calls: string[][] = result.stdout.trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
             return {status: result.status, stderr: result.stderr, calls};
         }
-        return {project, settings, artifacts, id, policy, launch, start};
+        return {project, settings, artifacts, id, policy, probe, active, ready, launch, start};
     }
 
     it("shares the project directly and overlays Git, settings and configured paths read-only", (t) => {
-        const {project, settings, artifacts, id, policy, launch, start} = fixture(t);
+        const {project, settings, artifacts, id, policy, probe, launch, start} = fixture(t);
         writeFileSync(join(project, "config.json"), "{}");
         writeFileSync(join(settings, "settings.json"), JSON.stringify({
             protectedFolders: ["tools/hooks"], protectedFiles: ["config.json", "missing.json"],
         }));
 
-        const result = start(false);
+        const result = start({existing: false});
         assert.equal(result.status, 0, result.stderr);
         const create = result.calls[1];
         assert.ok(create);
-        assert.deepEqual(result.calls, [["ls", "--quiet"], create, policy, launch]);
+        assert.deepEqual(result.calls, [["ls", "--quiet"], create, policy, probe, launch]);
         assert.deepEqual(create.slice(0, 4), ["create", "opencode", "--name", id]);
         assert.ok(!create.includes("--clone"));
         assert.deepEqual(create.slice(create.indexOf(".")), [
@@ -226,43 +278,131 @@ describe("sandbox setup", () => {
     });
 
     it("keeps the original mounts on reuse until the sandbox is recreated", (t) => {
-        const {project, settings, policy, launch, start} = fixture(t);
+        const {project, settings, policy, probe, launch, start} = fixture(t);
         const config = join(settings, "settings.json");
         const file = join(project, "later.json");
         const folder = join(project, "new-tools");
         writeFileSync(config, JSON.stringify({protectedFiles: ["later.json"]}));
-        const first = start(false);
+        const first = start({existing: false});
         assert.equal(first.status, 0, first.stderr);
         assert.equal(first.calls[1]?.includes(mountReadOnly(file)), false);
 
         writeFileSync(file, "{}");
         writeFileSync(config, JSON.stringify({protectedFiles: ["later.json"], protectedFolders: ["new-tools"]}));
-        const reused = start(true);
+        const reused = start();
         assert.equal(reused.status, 0, reused.stderr);
-        assert.deepEqual(reused.calls, [["ls", "--quiet"], policy, launch]);
+        assert.deepEqual(reused.calls, [["ls", "--quiet"], policy, probe, launch]);
         assert.ok(!existsSync(folder));
 
-        const fresh = start(false);
+        const fresh = start({existing: false});
         assert.equal(fresh.status, 0, fresh.stderr);
         assert.ok(fresh.calls[1]?.includes(mountReadOnly(file)));
         assert.ok(fresh.calls[1]?.includes(mountReadOnly(folder)));
     });
 
     it("requests only llama-server on creation and reuse, stopping on policy errors", (t) => {
-        const {id, policy, launch, start} = fixture(t);
-        const first = start(false, 7);
+        const {id, policy, probe, launch, start} = fixture(t);
+        const first = start({existing: false, policyStatus: 7});
         assert.equal(first.status, 7, first.stderr);
         assert.ok(first.stderr.includes(id));
         assert.deepEqual(first.calls.map(args => args[0]), ["ls", "create", "policy"]);
         assert.deepEqual(first.calls[2], policy);
 
-        const failed = start(true, null);
+        const failed = start({policyStatus: null});
         assert.equal(failed.status, 1, failed.stderr);
         assert.deepEqual(failed.calls, [["ls", "--quiet"], policy]);
 
-        const retry = start(true, 0);
+        const retry = start();
         assert.equal(retry.status, 0, retry.stderr);
-        assert.deepEqual(retry.calls, [["ls", "--quiet"], policy, launch]);
+        assert.deepEqual(retry.calls, [["ls", "--quiet"], policy, probe, launch]);
+    });
+
+    it("waits for the project plugin to activate before forwarding a prompt", (t) => {
+        const {policy, probe, ready, launch, start} = fixture(t);
+        const args = ["--", "run", "read the sample"];
+        const result = start({args, replies: [ok({...ready, data: []}), ok(ready)]});
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(result.calls, [["ls", "--quiet"], policy, probe, probe, [...launch, ...args]]);
+    });
+
+    it("checks the selected working directory and server before launching", (t) => {
+        const {probe, ready, launch, start} = fixture(t);
+        const directory = ready.location.directory + "/my folder";
+        const server = ["--server", "http://localhost:5555"];
+        const args = ["-w", "my folder", "--", "run", "sample", ...server];
+        const result = start({args, replies: [ok({...ready, location: {directory}})]});
+        assert.equal(result.status, 0, result.stderr);
+        probe[3] = directory;
+        probe[probe.length - 1] = `x-opencode-directory:${encodeURIComponent(directory)}`;
+        assert.deepEqual(result.calls.slice(-2), [[...probe, ...server], [...launch, ...args]]);
+    });
+
+    it("refuses a session that would skip the checked service or workspace", (t) => {
+        const {policy, start} = fixture(t);
+        for (const args of [["--", "--standalone"], ["--", "run", "sample", "-w"], ["--name=another"], ["--detach"]]) {
+            const result = start({args, replies: []});
+            assert.equal(result.status, 1);
+            assert.ok(result.stderr.includes("Gate check failed"));
+            assert.deepEqual(result.calls, [["ls", "--quiet"], policy]);
+        }
+    });
+
+    it("stops a running client on Gate loss and interrupts only work in the affected directory", (t) => {
+        const {probe, ready, launch, start} = fixture(t);
+        const replies = [
+            ready, ready, {...ready, data: []},
+            {data: {current: {}, other: {}}},
+            {data: {location: ready.location}},
+            {data: {location: {directory: "/another-project"}}},
+            {interrupted: true},
+        ].map(ok);
+        const result = start({replies, exitStatus: null});
+        assert.equal(result.status, 1, result.stderr);
+        assert.ok(result.stderr.includes("Gate check failed"));
+        assert.deepEqual(result.calls.slice(2, 7), [probe, launch, probe, probe, ["kill"]]);
+        assert.deepEqual(result.calls.slice(7).map(args => [args[7], ...args.slice(10)]), [
+            ["session.active"],
+            ["session.get", "--param", "sessionID=current"],
+            ["session.get", "--param", "sessionID=other"],
+            ["session.interrupt", "--param", "sessionID=current"],
+        ]);
+    });
+
+    it("fails closed and warns if the service becomes unreachable during a prompt", (t) => {
+        const {start} = fixture(t);
+        const result = start({args: ["--", "run", "sample"], exitStatus: null});
+        assert.equal(result.status, 1);
+        assert.ok(result.calls.some(args => args[0] === "kill"));
+        assert.ok(result.stderr.includes("Could not confirm OpenCode stopped work"));
+    });
+
+    it("stops monitoring on normal client exit and preserves the exit status", (t) => {
+        const {probe, launch, start} = fixture(t);
+        const result = start({exitStatus: 7});
+        assert.equal(result.status, 7, result.stderr);
+        assert.deepEqual(result.calls.slice(2), [probe, launch]);
+    });
+
+    it("stops before launch on missing, failed, unrelated or unverifiable plugins", (t) => {
+        const {policy, probe, active, ready, start} = fixture(t);
+        for (const reply of [
+            {...ready, data: [{...active, id: "other"}]},
+            {...ready, data: [{...active, state: {status: "failed"}}]},
+            {...ready, data: [{...active, source: {type: "local", path: "/other/gate"}}]},
+            {...ready, data: [{...active, features: {tui: true}}]},
+            {...ready, location: {directory: "/another-project"}},
+            {},
+        ]) {
+            const result = start({replies: [ok(reply)]});
+            assert.equal(result.status, 1);
+            assert.ok(result.stderr.includes("Gate check failed"));
+            assert.deepEqual(result.calls, [["ls", "--quiet"], policy, probe]);
+        }
+        for (const error of [{status: 1, stdout: JSON.stringify(ready)}, {status: 0, stdout: "invalid"}]) {
+            const result = start({args: ["--", "run", "sample"], replies: [error]});
+            assert.equal(result.status, 1);
+            assert.deepEqual(result.calls, [["ls", "--quiet"], policy, probe]);
+        }
     });
 });
 

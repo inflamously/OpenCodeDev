@@ -10,25 +10,30 @@ import {loadEnv} from "./src/runner/env.ts";
 import {ensureModelService, stopLlamaService} from "./src/runner/llama.ts";
 import {ensureSandbox, promptArgs, runSandbox} from "./src/runner/sandbox.ts";
 
+async function main(args: string[]): Promise<number> {
+    if (args[0] === "gate") {
+        return gate(args.slice(1));
+    }
+    if (args[0] === "tui") {
+        return tui();
+    }
 
-async function main() {
-    const args = process.argv.slice(2);
     const runArgs = promptArgs(args) ?? args;
-    if (args[0] === "gate") process.exit(gate(args.slice(1)));
-    if (args[0] === "tui") process.exit(await tui());
-
     loadEnv();
 
-    const llamaServiceInstance = await ensureModelService();
+    const server = await ensureModelService();
     // Stop the server we started on any exit path (also process.exit in error handlers).
-    if (llamaServiceInstance) {
-        process.on("exit", () => stopLlamaService(llamaServiceInstance.pid));
+    if (server) {
+        process.on("exit", () => stopLlamaService(server.pid));
     }
     ensureConfig();
     ensureSandbox();
-    const sbxInstance = runSandbox(runArgs);
-    process.exit(sbxInstance.kind === 'sync' ? sbxInstance.status : 1);
-
+    return runSandbox(runArgs);
 }
 
-main().catch(console.error);
+try {
+    process.exit(await main(process.argv.slice(2)));
+} catch (error) {
+    console.error(String(error));
+    process.exitCode = 1;
+}

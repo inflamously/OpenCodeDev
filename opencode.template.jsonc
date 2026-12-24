@@ -19,8 +19,9 @@
   },
   "instructions": ["/home/agent/custom-oc/AGENTS.md", "/home/agent/custom-oc/rules/*.md"],
   "skills": ["/home/agent/custom-oc/skills"],
-  // Base rule "ask" routes every check to the gate plugin (deny by default, see `oc gate`).
-  // If the plugin fails to load, everything falls back to asking you.
-  "permissions": [{ "action": "*", "resource": "*", "effect": "ask" }],
+  // oc requires an active gate before launch. Direct OpenCode launches skip this check.
+  "permissions": [{ "action": "*", "resource": "*", "effect": "allow" }],
+  // Only the host's gates.json remembers decisions.
+  "policies": [{ "action": "experimental.permission.save", "resource": "*", "effect": "deny" }],
   "plugins": ["/home/agent/custom-oc/plugins/gate"]
 }

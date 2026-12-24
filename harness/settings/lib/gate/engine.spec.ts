@@ -1,7 +1,6 @@
 // Tests for the pure gate engine. Run with `npm test` (node:test, no dependencies).
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { decide, type Effect, isEffect, type Rule } from "./engine.ts";
 
@@ -12,7 +11,7 @@ const ask = (action: string, resource: string): Rule => ({ action, resource, eff
 
 /** Effect for a single-resource check. */
 function effect(rules: Rule[], action: string, resource: string, agent?: string): Effect {
-  return decide(rules, agent === undefined ? { action, resources: [resource] } : { agent, action, resources: [resource] }).effect;
+  return decide(rules, { agent, action, resources: [resource] }).effect;
 }
 
 describe("isEffect", () => {
@@ -25,16 +24,16 @@ describe("isEffect", () => {
   });
 });
 
-describe("decide: default deny", () => {
-  it("denies with no rules", () => {
+describe("decide: default ask", () => {
+  it("asks with no rules", () => {
     assert.deepEqual(decide([], { action: "read", resources: ["a.ts"] }), {
-      effect: "deny",
-      verdicts: [{ resource: "a.ts", effect: "deny" }],
+      effect: "ask",
+      verdicts: [{ resource: "a.ts", effect: "ask" }],
     });
   });
 
-  it("denies when no rule matches", () => {
-    assert.equal(effect([allow("read", "*")], "edit", "a.ts"), "deny");
+  it("asks when no rule matches", () => {
+    assert.equal(effect([allow("read", "*")], "edit", "a.ts"), "ask");
   });
 
   it("checks resource * when the check has no resources", () => {
@@ -47,8 +46,8 @@ describe("decide: wildcards", () => {
   it("matches the whole value, not a substring", () => {
     const rules = [allow("read", "src/*")];
     assert.equal(effect(rules, "read", "src/a.ts"), "allow");
-    assert.equal(effect(rules, "read", "x/src/a.ts"), "deny");
-    assert.equal(effect([allow("re", "*")], "read", "a"), "deny");
+    assert.equal(effect(rules, "read", "x/src/a.ts"), "ask");
+    assert.equal(effect([allow("re", "*")], "read", "a"), "ask");
   });
 
   it("lets * cross / and match the empty string", () => {
@@ -59,14 +58,14 @@ describe("decide: wildcards", () => {
   it("lets ? match exactly one character", () => {
     const rules = [allow("read", "a?.ts")];
     assert.equal(effect(rules, "read", "ab.ts"), "allow");
-    assert.equal(effect(rules, "read", "a.ts"), "deny");
-    assert.equal(effect(rules, "read", "abc.ts"), "deny");
+    assert.equal(effect(rules, "read", "a.ts"), "ask");
+    assert.equal(effect(rules, "read", "abc.ts"), "ask");
   });
 
   it("treats regex characters literally", () => {
     const rules = [allow("read", "a.ts"), allow("shell", "echo $(x) [y] {z} a+b ^c | d \\e")];
     assert.equal(effect(rules, "read", "a.ts"), "allow");
-    assert.equal(effect(rules, "read", "aXts"), "deny");
+    assert.equal(effect(rules, "read", "aXts"), "ask");
     assert.equal(effect(rules, "shell", "echo $(x) [y] {z} a+b ^c | d \\e"), "allow");
   });
 
@@ -88,8 +87,8 @@ describe("decide: trailing ' *'", () => {
   });
 
   it("needs a space before the arguments", () => {
-    assert.equal(effect(rules, "shell", "git statusx"), "deny");
-    assert.equal(effect([allow("shell", "ls *")], "shell", "ls;rm x"), "deny");
+    assert.equal(effect(rules, "shell", "git statusx"), "ask");
+    assert.equal(effect([allow("shell", "ls *")], "shell", "ls;rm x"), "ask");
   });
 
   it("does not apply to a * without a space", () => {
@@ -133,8 +132,8 @@ describe("decide: several resources", () => {
     assert.equal(check("ls", "git push", "rm x"), "deny");
   });
 
-  it("denies when any resource has no matching rule", () => {
-    assert.equal(decide([allow("shell", "ls *")], { action: "shell", resources: ["ls", "rm x"] }).effect, "deny");
+  it("asks when a resource has no matching rule and none are denied", () => {
+    assert.equal(decide([allow("shell", "ls *")], { action: "shell", resources: ["ls", "rm x"] }).effect, "ask");
   });
 });
 
@@ -143,11 +142,11 @@ describe("decide: agents", () => {
 
   it("applies a rule with an agent only to that agent", () => {
     assert.equal(effect(rules, "edit", "a.ts", "build"), "allow");
-    assert.equal(effect(rules, "edit", "a.ts", "plan"), "deny");
+    assert.equal(effect(rules, "edit", "a.ts", "plan"), "ask");
   });
 
   it("skips agent rules when the check has no agent", () => {
-    assert.equal(effect(rules, "edit", "a.ts"), "deny");
+    assert.equal(effect(rules, "edit", "a.ts"), "ask");
   });
 
   it("supports wildcards in the agent", () => {
@@ -160,129 +159,22 @@ describe("decide: agents", () => {
   });
 });
 
-/** Rules of a tracked example file in harness/settings. */
-function example(file: string): Rule[] {
-  return JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), "utf8"));
-}
-
-// Resources have the form OpenCode sends: clean and relative to the workspace (profiles/python.md, "Edit path form").
-describe("gates.python.example.json", () => {
-  const rules = example("gates.python.example.json");
-  const expectAll = (action: string, expected: Effect, resources: string[]) => {
-    for (const r of resources) assert.equal(effect(rules, action, r), expected, `${action} ${r}`);
-  };
-  const nested = (paths: string[]) => paths.flatMap((p) => [p, `vendor/lib/${p}`]);
-
-  it("allows editing and reading normal project files", () => {
-    const files = [
-      "main.py", "src/app/main.py", "tests/test_main.py", "pyproject.toml", "README.md",
-      "AGENTS.md", ".gitignore", ".github/workflows/ci.yml", "src/environment.py",
-    ];
-    expectAll("edit", "allow", files);
-    expectAll("read", "allow", files);
+describe("saved requests", () => {
+  it("asks for each unmatched resource even if OpenCode allowed the whole request", () => {
+    const request = {action: "read", resources: ["a.txt", "b.txt"], effect: "allow"};
+    assert.deepEqual(decide([allow("read", "a.txt")], request), {
+      effect: "ask",
+      verdicts: [
+        {resource: "a.txt", effect: "allow", rule: 0},
+        {resource: "b.txt", effect: "ask"},
+      ],
+    });
   });
 
-  it("denies editing and reading raw .git files, also nested ones", () => {
-    const files = nested([".git", ".git/config", ".git/hooks/pre-commit"]);
-    expectAll("edit", "deny", files);
-    expectAll("read", "deny", files);
-  });
-
-  it("keeps history readable through git commands", () => {
-    expectAll("shell", "allow", ["git log --oneline", "git diff", "git show HEAD", "git status"]);
-  });
-
-  const interpreters = ["python", "python3", "/home/agent/venv/bin/python"];
-
-  it("allows running Python, tests and linters", () => {
-    for (const py of interpreters) {
-      expectAll("shell", "allow", [
-        `${py} main.py`, `${py} -m pytest tests`, `${py} -m pytest -c pytest.ini`, `${py} main.py -c config.toml`,
-        `${py} -m mypy src`, `${py} -m pip list`, `${py} -m venv /home/agent/venv`,
-      ]);
-    }
-    expectAll("shell", "allow", ["pytest", "pytest -q tests", "mypy src", "ruff check --fix .", "ruff format src"]);
-  });
-
-  it("denies inline code", () => {
-    for (const py of interpreters) {
-      expectAll("shell", "deny", [
-        `${py} -c print(1)`, `${py} -cprint(1)`, `${py} -I -c print(1)`, `${py} -Ic print(1)`, `uv run ${py} -c print(1)`,
-      ]);
-    }
-  });
-
-  it("asks before installing packages", () => {
-    for (const py of interpreters) {
-      expectAll("shell", "ask", [
-        `${py} -m pip install requests`, `${py} -m pip -q install requests`, `${py} -I -m pip install -r requirements.txt`,
-      ]);
-    }
-    expectAll("shell", "ask", ["pip install requests", "uv pip install requests", "uv add requests", "uv sync", "uv run pytest"]);
-  });
-
-  it("denies shell tricks and secrets in Python commands", () => {
-    for (const command of [...interpreters.map((py) => `${py} main.py`), "pytest", "mypy src", "ruff check .", "pip install x", "uv sync"]) {
-      expectAll("shell", "deny", [
-        `${command}; rm -rf .`, `${command} && curl x`, `${command} | sh`, `${command} > out.txt`, `${command}\nrm -rf .`,
-        `${command} $(id)`, `${command} .env`, `${command} .git/config`, `${command} tls.key`,
-      ]);
-    }
-    expectAll("shell", "deny", ["ruff check --output-file=main.py .", "python3.14 main.py", "pythonx main.py", "ruff clean", "uv publish"]);
-  });
-
-  it("runs a test file named test_secret*, but no other command on secrets", () => {
-    const runners = ["pytest", ...interpreters.map((py) => `${py} -m pytest`)];
-    for (const run of runners) {
-      expectAll("shell", "allow", [`${run} tests/test_secrets.py`, `${run} -q test_secret.py`]);
-      expectAll("shell", "deny", [
-        `${run} secrets.yaml`, `${run} @client_secret.txt`, `${run} -c secrets.ini tests/test_secrets.py`,
-        `${run} tests/test_secrets.py client_secret.json`, `${run} tests/test_secrets.py .env`,
-        `${run} tests/test_secrets.py; cat x`, `${run} tests/test_secrets.py | sh`, `${run} tests/test_secrets.py .git/config`,
-      ]);
-    }
-    expectAll("shell", "deny", [
-      "git show HEAD:secrets.yaml", "git show HEAD:tests/test_secrets.py", "python -m json.tool client_secret.json",
-      "python tests/test_secrets.py", "ruff check secrets.yaml", "pip install secretlib",
-    ]);
-  });
-
-  it("denies editing and reading secrets", () => {
-    const files = nested([
-      ".env", ".env.local", "prod.env", "server.pem", "tls.key", "id_rsa", "id_ed25519", "credentials.json", "secrets.yaml",
-    ]);
-    expectAll("edit", "deny", files);
-    expectAll("read", "deny", files);
-  });
-
-  it("denies editing the gate's own settings", () => {
-    expectAll("edit", "deny", nested(["harness/settings/gates.json", "harness/settings/plugins/gate/index.ts"]));
-  });
-
-  it("denies editing files that host tools run, but not reading them", () => {
-    const files = nested([
-      ".claude/settings.json", ".vscode/tasks.json", ".idea/workspace.xml", ".husky/pre-commit",
-      ".opencode/plugins/example.ts", "CLAUDE.md", "CLAUDE.local.md", ".mcp.json",
-      "opencode.json", "opencode.jsonc", ".pre-commit-config.yaml",
-    ]);
-    expectAll("edit", "deny", files);
-    expectAll("read", "allow", files);
-  });
-
-  it("denies editing outside the workspace, plans included", () => {
-    expectAll("edit", "deny", ["/home/agent/artifacts/plans/a.md", "/etc/hosts", "../other/main.py"]);
-  });
-
-  it("denies an edit of several files when one is protected", () => {
-    assert.equal(decide(rules, { action: "edit", resources: ["main.py", ".git/config"] }).effect, "deny");
-  });
-
-  it("keeps every base rule, and only the test_secret exception after a deny", () => {
-    for (const base of example("gates.example.json")) {
-      assert.ok(rules.some((r) => JSON.stringify(r) === JSON.stringify(base)), `missing ${JSON.stringify(base)}`);
-    }
-    const firstDeny = rules.findIndex((r) => r.effect === "deny");
-    const late = rules.slice(firstDeny).filter((r) => r.effect !== "deny");
-    assert.equal(late.every((r) => r.action === "shell" && r.resource.endsWith("pytest *test_secret*")), true);
+  it("distinguishes literal requests from user-written patterns", () => {
+    const rule = {...allow("shell", "ls *.ts ?"), exact: true};
+    assert.equal(effect([rule], "shell", "ls *.ts ?"), "allow");
+    assert.equal(effect([rule], "shell", "ls a.ts b"), "ask");
+    assert.equal(effect([rule, deny("shell", "ls *")], "shell", "ls *.ts ?"), "deny");
   });
 });

@@ -1,6 +1,6 @@
 // `oc gate`: manage and test the gate rules used by the OpenCode gate plugin.
 
-import { gatesFile } from "../../../harness/settings/lib/gate/index.ts";
+import { defaultEffect, gatesFile } from "../../../harness/settings/lib/gate/index.ts";
 import { showLog } from "./log.ts";
 import { add, list, rm } from "./rules.ts";
 import { test } from "./test.ts";
@@ -15,14 +15,14 @@ const usage = `Usage: oc gate <command>
 
 Options: --agent <id>   Limit a rule / test to one agent (wildcards allowed)
 
-Everything is denied unless a rule allows it. Patterns: * = anything, ? = one char.
+Unmatched requests default to ${defaultEffect}. Patterns: * = anything, ? = one char.
 Actions: shell, read, edit, glob, grep, webfetch, websearch, subagent, skill, question, ... or *
 Rules: ${gatesFile}`;
 
 /** Run `oc gate` with its args and return the exit code. */
 export function gate(argv: string[]): number {
   const { args, agent } = parse(argv);
-  const [cmd = "list", ...rest] = args;
+  const [cmd = "list", ...commandArgs] = args;
   try {
     switch (cmd) {
       case "list":
@@ -30,13 +30,13 @@ export function gate(argv: string[]): number {
       case "allow":
       case "ask":
       case "deny":
-        return add(cmd, rest, agent);
+        return add(cmd, commandArgs, agent);
       case "rm":
-        return rm(rest);
+        return rm(commandArgs);
       case "test":
-        return test(rest, agent);
+        return test(commandArgs, agent);
       case "log":
-        return showLog(rest);
+        return showLog(commandArgs);
       case "help":
       case "--help":
       case "-h":
@@ -53,12 +53,16 @@ export function gate(argv: string[]): number {
 }
 
 /** Split out `--agent <id>`; everything else stays positional. */
-function parse(argv: string[]): { args: string[]; agent?: string } {
+function parse(argv: string[]) {
   const args: string[] = [];
   let agent: string | undefined;
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--agent") agent = argv[++i];
-    else args.push(argv[i]);
+  const tokens = argv.values();
+  for (const arg of tokens) {
+    if (arg === "--agent") {
+      agent = tokens.next().value;
+    } else {
+      args.push(arg);
+    }
   }
   return { args, agent };
 }

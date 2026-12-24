@@ -2,8 +2,8 @@
 
 import { logFile, readLog } from "../../../harness/settings/lib/gate/index.ts";
 
-export function showLog(rest: string[]): number {
-  const n = Number(rest[0] ?? 20);
+export function showLog(args: string[]): number {
+  const n = Number(args[0] ?? 20);
   if (!Number.isInteger(n) || n < 1) {
     console.error("Usage: oc gate log [n]");
     return 1;

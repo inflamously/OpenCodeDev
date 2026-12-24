@@ -1,9 +1,11 @@
 // sbx sandbox: create it on first run and launch it.
 
 import childProcess from "node:child_process";
+import {once} from "node:events";
 import {lstatSync, mkdirSync, type Stats} from "node:fs";
 import {join, posix, win32} from "node:path";
 import {artifacts, llamaHost, name, sandboxVenv, settings} from "./consts.ts";
+import {interruptWorkspace, monitorGate, requireGate} from "./gate.ts";
 import type {OcProcessInstance} from "./model.ts";
 import {loadSettings, type RunnerSettings, settingsFile} from "./settings.ts";
 
@@ -63,9 +65,43 @@ export function ensureSandbox(): void {
     }
 }
 
-/** Run the sandbox with extra `sbx run` args; the result's status is its exit code. */
-export function runSandbox(args: string[]) {
-    return sbx(["run", "--name", name, ...args]);
+async function stopClient(client: childProcess.ChildProcess, exited: Promise<unknown>): Promise<void> {
+    client.kill();
+    const force = setTimeout(() => client.kill("SIGKILL"), 1000);
+    try {
+        await exited;
+    } finally {
+        clearTimeout(force);
+    }
+}
+
+/** Both interactive and prompt runs must use the checked OpenCode service. */
+export async function runSandbox(args: string[]): Promise<number> {
+    const target = await requireGate(asSandboxPath(process.cwd()), args);
+    const client = childProcess.spawn("sbx", ["run", "--name", name, ...args], {stdio: "inherit"});
+    const controller = new AbortController();
+    const exited = once(client, "exit");
+    try {
+        const [status] = await Promise.race([exited, monitorGate(target, controller.signal)]);
+        return status ?? 1;
+    } catch (error) {
+        if (!client.pid) {
+            throw error;
+        }
+        const stopped = stopClient(client, exited);
+        const interrupted = interruptWorkspace(target).catch(failure =>
+            `Could not confirm OpenCode stopped work in ${target.directory}. ${failure}`);
+        // Wait for the client to restore the terminal before printing the failure.
+        await stopped;
+        console.error(`Gate check failed in ${name}. Stopped the OpenCode client. ${error}`);
+        const warning = await interrupted;
+        if (warning) {
+            console.error(warning);
+        }
+        return 1;
+    } finally {
+        controller.abort();
+    }
 }
 
 /**

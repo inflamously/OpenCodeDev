@@ -1,3 +1,5 @@
+import { unwatchFile, watchFile } from "node:fs";
+
 // Contract for a TUI tab. Add a view by implementing this and listing it in index.ts.
 
 export interface View {
@@ -17,3 +19,15 @@ export interface View {
 
 /** Called by a view when its data changed on its own (e.g. a watched file). */
 export type Redraw = () => void;
+
+/** Multiple views can watch the same file. Remove only this view's listener. */
+export function watchFiles(files: string[], refresh: Redraw): () => void {
+  for (const file of files) {
+    watchFile(file, { interval: 500 }, refresh);
+  }
+  return () => {
+    for (const file of files) {
+      unwatchFile(file, refresh);
+    }
+  };
+}
