@@ -7,7 +7,7 @@ Notes for coding agents working on this repo. `README.md` is the user's own docu
 `oc.ts` runs with Node 22.18+ (native TypeScript, no build step) and is installed with `npm link`. On each run it:
 
 1. Loads `.env` from the repo root.
-2. Starts `llama-server` on `127.0.0.1:8080` if nothing is listening there, then polls `/health`. Its output goes to `llama-server.log` in the repo root (git-ignored); while waiting, `oc` prints new log lines and exits if llama-server dies before it is healthy.
+2. Reuses a healthy `llama-server` on `127.0.0.1:8080` or starts one if the port is free. The per-user startup lock `~/.oc-llama-8080.lock` prevents concurrent launches from loading multiple models before the port opens. It tracks the launcher PID, then the server PID, until `/health` succeeds. A later launch can reclaim a dead process's lock. While waiting, `oc` prints new lines from `llama-server.log` in the repo root (git-ignored) and exits if the server dies.
 3. Creates the config if missing (see below).
 4. Creates sandbox `oc-<folder>-<path-hash>` if missing and requests access to llama-server on each launch (see Network).
 5. Checks the workspace's OpenCode service for the active Gate server plugin. An unsuccessful check exits with status 1 before launching a session.

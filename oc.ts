@@ -7,7 +7,7 @@ import {gate} from "./src/cli/gate/index.ts";
 import {tui} from "./src/cli/tui/index.ts";
 import {ensureConfig} from "./src/runner/config.ts";
 import {loadEnv} from "./src/runner/env.ts";
-import {ensureModelService, stopLlamaService} from "./src/runner/llama.ts";
+import {ensureModelService} from "./src/runner/llama.ts";
 import {ensureSandbox, promptArgs, runSandbox} from "./src/runner/sandbox.ts";
 
 async function main(args: string[]): Promise<number> {
@@ -21,11 +21,7 @@ async function main(args: string[]): Promise<number> {
     const runArgs = promptArgs(args) ?? args;
     loadEnv();
 
-    const server = await ensureModelService();
-    // Stop the server we started on any exit path (also process.exit in error handlers).
-    if (server) {
-        process.on("exit", () => stopLlamaService(server.pid));
-    }
+    await ensureModelService();
     ensureConfig();
     ensureSandbox();
     return runSandbox(runArgs);
