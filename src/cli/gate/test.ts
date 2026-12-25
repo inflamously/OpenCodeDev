@@ -12,7 +12,10 @@ export function test(args: string[], agent?: string): number {
   const rules = loadRules();
   const { effect, verdicts } = decide(rules, { agent, action, resources });
   for (const { effect, resource, rule } of verdicts) {
-    const why = rule === undefined ? `default ${defaultEffect}` : `rule ${formatRule(rules[rule]!, rule).trim()}`;
+    let why = effect === defaultEffect ? `default ${defaultEffect}` : "built-in policy";
+    if (rule !== undefined) {
+      why = `rule ${formatRule(rules[rule]!, rule).trim()}`;
+    }
     console.log(`${effect.padEnd(5)}  ${JSON.stringify(resource)}  ← ${why}`);
   }
   console.log(`=> ${effect}`);

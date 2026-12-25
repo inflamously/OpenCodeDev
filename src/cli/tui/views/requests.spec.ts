@@ -102,12 +102,23 @@ async function loadPluginCheck(dir: string) {
     evaluate = callback;
   }
   await plugin.default.setup({permission: {hook}});
-  return (effect = "allow") => {
-    const event = {...request, sessionID: "test", effect};
+  return (effect = "allow", check = request) => {
+    const event = {...check, sessionID: "test", effect};
     evaluate(event);
     return event.effect;
   };
 }
+
+it("blocks explicit history reads while continuing to log checks", async (t) => {
+  const {dir, file, history} = await fixture(t);
+  rmSync(history);
+  writeFileSync(file, JSON.stringify([{action: "*", resource: "*", effect: "allow"}]));
+  const check = await loadPluginCheck(dir);
+  assert.equal(check(), "allow");
+  assert.equal(check("allow", {...request, action: "read", resources: [history]}), "deny");
+  const entries = readFileSync(history, "utf8").trim().split("\n");
+  assert.deepEqual(entries.map(line => JSON.parse(line).effect), ["allow", "deny"]);
+});
 
 it("ignores native approvals and applies only current host rules on every check", async (t) => {
   const {dir, file, view} = await fixture(t, [request]);

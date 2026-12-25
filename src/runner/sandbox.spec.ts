@@ -100,13 +100,12 @@ describe("hostPathMountArgs", () => {
         assert.equal(existsSync(join(dir, ".claude")), false);
     });
 
-    it("creates missing folders and mounts each of them read-only", () => {
+    it("mounts existing folders read-only and leaves missing folders absent", (t) => {
         const dir = mkdtempSync(join(tmpdir(), "oc-host-"));
-        const mounts = hostPathMountArgs(dir, paths);
-        for (const folder of paths.protectedFolders) {
-            assert.ok(existsSync(join(dir, folder)), `${folder} was not created`);
-            assert.ok(mounts.includes(mountReadOnly(join(dir, folder))), `${folder} is not mounted`);
-        }
+        t.after(() => rmSync(dir, {recursive: true, force: true}));
+        mkdirSync(join(dir, ".vscode"));
+        assert.deepEqual(hostPathMountArgs(dir, paths), [mountReadOnly(join(dir, ".vscode"))]);
+        assert.equal(existsSync(join(dir, ".idea")), false);
     });
 
     it("mounts only the files that exist, and creates none", () => {
@@ -115,7 +114,7 @@ describe("hostPathMountArgs", () => {
         const mounts = hostPathMountArgs(dir, paths);
         assert.ok(mounts.includes(mountReadOnly(join(dir, "CLAUDE.md"))));
         assert.equal(existsSync(join(dir, ".mcp.json")), false);
-        assert.equal(mounts.length, paths.protectedFolders.length + 1);
+        assert.equal(mounts.length, 1);
     });
 
     it("skips a folder name that is taken by a file", () => {
@@ -123,20 +122,20 @@ describe("hostPathMountArgs", () => {
         writeFileSync(join(dir, ".vscode"), "not a folder\n");
         const mounts = hostPathMountArgs(dir, paths);
         assert.equal(mounts.includes(mountReadOnly(join(dir, ".vscode"))), false);
-        assert.equal(mounts.length, paths.protectedFolders.length - 1);
+        assert.equal(mounts.length, 0);
     });
 
-    it("mounts nested paths, creating only the folders", () => {
+    it("skips missing nested paths without creating their parents", () => {
         const dir = mkdtempSync(join(tmpdir(), "oc-host-"));
         writeFileSync(join(dir, "lefthook.yml"), "");
         assert.deepEqual(hostPathMountArgs(dir, {
             protectedFolders: ["tools/hooks"], protectedFiles: ["lefthook.yml", "missing.yml"],
-        }), [mountReadOnly(join(dir, "tools/hooks")), mountReadOnly(join(dir, "lefthook.yml"))]);
-        assert.ok(existsSync(join(dir, "tools/hooks")));
+        }), [mountReadOnly(join(dir, "lefthook.yml"))]);
+        assert.equal(existsSync(join(dir, "tools")), false);
         assert.equal(existsSync(join(dir, "missing.yml")), false);
     });
 
-    it("refuses linked folders before creating or mounting anything through them", (t) => {
+    it("refuses linked folders before mounting anything through them", (t) => {
         const base = mkdtempSync(join(tmpdir(), "oc-links-"));
         t.after(() => rmSync(base, {recursive: true, force: true}));
         const dir = join(base, "project");
@@ -161,6 +160,8 @@ interface StartOptions {
     replies?: {status: number; stdout: string}[];
     args?: string[];
     exitStatus?: number | null;
+    tty?: boolean;
+    interrupt?: boolean;
 }
 
 function ok(data: unknown) {
@@ -173,8 +174,12 @@ import childProcess from "node:child_process";
 import {EventEmitter} from "node:events";
 import {ensureSandbox, runSandbox} from "../src/runner/sandbox.ts";
 import {name} from "../src/runner/consts.ts";
-const {existing, policyStatus, replies, args, exitStatus} = JSON.parse(process.argv[1]);
+const {existing, policyStatus, replies, args, exitStatus, tty, interrupt} = JSON.parse(process.argv[1]);
 const record = args => console.log(JSON.stringify(args));
+if (tty) {
+    Object.defineProperty(process.stdin, "isTTY", {value: true});
+    Object.defineProperty(process.stdout, "isTTY", {value: true});
+}
 
 childProcess.spawnSync = (command, args) => {
     record(args);
@@ -203,13 +208,21 @@ childProcess.spawn = (command, args) => {
         record(["kill"]);
         client.emit("exit", null);
     };
-    if (exitStatus !== null) {
+    if (interrupt) {
+        process.nextTick(() => {
+            process.emit("SIGINT");
+            record(["leaving"]);
+            client.emit("exit", null, "SIGINT");
+        });
+    } else if (exitStatus !== null) {
         process.nextTick(() => client.emit("exit", exitStatus));
     }
     return client;
 };
 ensureSandbox();
+const listeners = process.listenerCount("SIGINT");
 process.exitCode = await runSandbox(args);
+if (process.listenerCount("SIGINT") !== listeners) throw new Error("Leaked SIGINT handler");
 `;
 
 describe("sandbox setup", () => {
@@ -244,17 +257,18 @@ describe("sandbox setup", () => {
             const result = childProcess.spawnSync(process.execPath, ["--input-type=module", "-e", fakeClient, options], {
                 cwd: project, env: {...process.env, HOME: home, USERPROFILE: home}, encoding: "utf8", timeout: 8000,
             });
-            const calls: string[][] = result.stdout.trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
-            return {status: result.status, stderr: result.stderr, calls};
+            const calls: string[][] = result.stdout.split("\n").filter(line => line.startsWith("[")).map(line => JSON.parse(line));
+            return {status: result.status, stdout: result.stdout, stderr: result.stderr, calls};
         }
         return {project, settings, artifacts, id, policy, probe, active, ready, launch, start};
     }
 
     it("shares the project directly and overlays Git, settings and configured paths read-only", (t) => {
         const {project, settings, artifacts, id, policy, probe, launch, start} = fixture(t);
+        mkdirSync(join(project, "tools", "hooks"), {recursive: true});
         writeFileSync(join(project, "config.json"), "{}");
         writeFileSync(join(settings, "settings.json"), JSON.stringify({
-            protectedFolders: ["tools/hooks"], protectedFiles: ["config.json", "missing.json"],
+            protectedFolders: ["tools/hooks", ".claude"], protectedFiles: ["config.json", "missing.json"],
         }));
 
         const result = start({existing: false});
@@ -274,6 +288,7 @@ describe("sandbox setup", () => {
             mountReadOnly(join(project, "config.json")),
         ]);
         assert.ok(existsSync(join(project, "tools", "hooks")));
+        assert.ok(!existsSync(join(project, ".claude")));
         assert.ok(!existsSync(join(project, "missing.json")));
     });
 
@@ -294,6 +309,7 @@ describe("sandbox setup", () => {
         assert.deepEqual(reused.calls, [["ls", "--quiet"], policy, probe, launch]);
         assert.ok(!existsSync(folder));
 
+        mkdirSync(folder);
         const fresh = start({existing: false});
         assert.equal(fresh.status, 0, fresh.stderr);
         assert.ok(fresh.calls[1]?.includes(mountReadOnly(file)));
@@ -381,6 +397,32 @@ describe("sandbox setup", () => {
         const result = start({exitStatus: 7});
         assert.equal(result.status, 7, result.stderr);
         assert.deepEqual(result.calls.slice(2), [probe, launch]);
+        assert.ok(!result.stdout.includes("\x1b"));
+    });
+
+    it("disables mouse and focus reports after normal exit, Ctrl+C and Gate loss", (t) => {
+        const {start} = fixture(t);
+        const normal = start({tty: true, exitStatus: 7});
+        assert.equal(normal.status, 7, normal.stderr);
+        const interrupted = start({tty: true, interrupt: true});
+        assert.equal(interrupted.status, 130, interrupted.stderr);
+        assert.deepEqual(interrupted.calls.at(-1), ["leaving"]);
+        const stopped = start({tty: true, exitStatus: null});
+        assert.equal(stopped.status, 1, stopped.stderr);
+        assert.ok(stopped.stderr.includes("Gate check failed"));
+        for (const result of [normal, interrupted, stopped]) {
+            for (const mode of [1000, 1002, 1003, 1004, 1006, 1049, 2004]) {
+                assert.ok(result.stdout.includes("\x1b[?" + mode + "l"), "missing reset for " + mode);
+            }
+            assert.ok(result.stdout.endsWith("\x1b[?25h"));
+        }
+    });
+
+    it("keeps terminal controls out of prompt output even on a TTY", (t) => {
+        const {start} = fixture(t);
+        const result = start({tty: true, args: ["--", "run", "sample"]});
+        assert.equal(result.status, 0, result.stderr);
+        assert.ok(!result.stdout.includes("\x1b"));
     });
 
     it("stops before launch on missing, failed, unrelated or unverifiable plugins", (t) => {

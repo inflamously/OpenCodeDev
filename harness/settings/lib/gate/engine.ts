@@ -28,7 +28,7 @@ interface Check {
 interface Verdict {
   resource: string;
   effect: Effect;
-  /** Index into the rules array of the last matching rule; undefined means no matching rule. */
+  /** Index of the user rule that decided this resource, if any. */
   rule?: number;
 }
 
@@ -50,7 +50,15 @@ function matches(pattern: string, value: string, exact = false): boolean {
   return new RegExp(`^${body}${suffix}$`, "s").test(value);
 }
 
+// Match explicit filenames, including quoted paths in commands. Gate sees request text,
+// so it cannot detect every file an approved command might open.
+const gateLog = /(?:^|[\\/\s"'=<>|;&(])gate\.log(?=$|[\s"'<>|;&):])/i;
+const showHistory = /(?:^|[\\/\s"'|;&(])oc(?:\.ts)?\s+gate\s+log(?=$|[\s"'<>|;&)])/i;
+
 function decideResource(rules: readonly Rule[], check: Check, resource: string): Verdict {
+  if (gateLog.test(resource) || showHistory.test(resource)) {
+    return { resource, effect: "deny" };
+  }
   const rule = rules.findLastIndex((r) =>
     (r.agent === undefined || matches(r.agent, check.agent ?? "", r.exact)) &&
     matches(r.action, check.action, r.exact) &&
@@ -69,7 +77,7 @@ function strongestEffect(verdicts: readonly Verdict[]): Effect {
   return verdicts.some((v) => v.effect === "ask") ? "ask" : "allow";
 }
 
-/** The last match wins per resource. Across resources, deny wins over ask, then allow. */
+/** After the built-in denial, the last match wins per resource. Deny wins over ask, then allow. */
 export function decide(rules: readonly Rule[], check: Check): { effect: Effect; verdicts: Verdict[] } {
   const resources = check.resources.length ? check.resources : ["*"];
   const verdicts = resources.map((resource) => decideResource(rules, check, resource));

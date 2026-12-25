@@ -5,7 +5,7 @@ import {join, posix} from "node:path";
 import {settings} from "./consts.ts";
 
 export interface RunnerSettings {
-    /** Workspace folders mounted read-only; created when missing. */
+    /** Workspace folders mounted read-only when they exist. */
     protectedFolders: string[];
     /** Workspace files mounted read-only when they exist. */
     protectedFiles: string[];
@@ -19,7 +19,7 @@ const patterns = {
     trailingDotOrSpace: /[. ]$/,
 } as const;
 
-/** A clean path inside the workspace. `.git` has its own mount, which must not create the folder. */
+/** A clean path inside the workspace. `.git` has its own mount. */
 function parsePath(path: string): string {
     const clean = posix.normalize(path).replace(patterns.trailingSlash, "");
     const parts = clean.split("/");

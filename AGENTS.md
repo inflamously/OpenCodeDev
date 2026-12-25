@@ -2,6 +2,10 @@
 
 Notes for coding agents working on this repo. `README.md` is the user's own documentation and contains only a description, usage and hints: do not edit it unless asked. Put internals and agent-facing notes here instead.
 
+## Sensitive history
+
+Never read, search, copy or display the real `gate.log`. It can contain sensitive commands and paths from other projects. Exclude it from recursive searches and avoid `oc gate log` and `oc tui`, which load history. Use synthetic entries in a temporary directory for tests.
+
 ## What `oc` does
 
 `oc.ts` runs with Node 22.18+ (native TypeScript, no build step) and is installed with `npm link`. On each run it:
@@ -95,11 +99,11 @@ The first run after upgrading creates a new sandbox. Legacy `opencode-<folder>` 
 | `harness/settings/agents` | `/home/agent/.config/opencode/agents` | read-only |
 | `harness/artifacts` | `/home/agent/artifacts` | read/write |
 | current folder's `.git` | same path inside the workspace (`I:\a\.git` → `/i/a/.git`) | read-only |
-| workspace paths in `settings.json` (`protectedFolders` and existing `protectedFiles`) | same path inside the workspace | read-only |
+| existing workspace paths in `settings.json` (`protectedFolders` and `protectedFiles`) | same path inside the workspace | read-only |
 
 The `.git` mount sits on top of the read/write workspace (`gitMountArgs()` in `src/runner/sandbox.ts`). Git commands that read (log, diff, status) still work; any write to `.git` fails, also from code the agent runs, so it cannot plant hooks or change config. It is skipped with a warning when `.git` is missing or is a file (worktree). Sandboxes created before this mount must be recreated.
 
-The paths in `settings.example.json` cover files and folders that Claude Code, IDEs, Git hooks and OpenCode load on the host. At `sbx create`, `hostPathMountArgs()` in `src/runner/sandbox.ts` creates missing configured folders and mounts them read-only. This blocks new files inside them. Missing files stay absent because even an empty file can change how a host tool behaves. Nested `.git` folders are not mounted. Single-file mounts go stale when a host editor replaces the file (see Config), so the agent may see an older `CLAUDE.md` until the sandbox is recreated.
+The paths in `settings.example.json` cover files and folders that Claude Code, IDEs, Git hooks and OpenCode load on the host. At `sbx create`, `hostPathMountArgs()` in `src/runner/sandbox.ts` mounts only existing configured paths read-only. Missing paths stay absent and can be created later in the writable workspace. Nested `.git` folders are not mounted. Single-file mounts go stale when a host editor replaces the file (see Config), so the agent may see an older `CLAUDE.md` until the sandbox is recreated.
 
 ## Network
 
@@ -122,15 +126,14 @@ cp -n harness/settings/settings.example.json harness/settings/settings.json
 
 | Key | Controls |
 | --- | --- |
-| `protectedFolders` | folders mounted read-only, created when missing |
+| `protectedFolders` | folders mounted read-only when they exist |
 | `protectedFiles` | files mounted read-only when they exist |
 
 - Add or remove tool paths in the two protection lists. The runner handles the workspace `.git` directory and llama-server separately.
 - A missing list is empty. Without `settings.json`, the runner mounts no extra tool paths.
 - The runner ignores unknown keys, including misspellings. Broken JSON, a wrong type for a supported setting or an invalid path makes `oc` stop and name the file.
 - Use project-relative paths with forward slashes. The runner rejects `..` components and names ending in a dot or space.
-- At sandbox creation, `oc` refuses symlinks and junctions in protected paths, including `.git`. This prevents a linked parent from redirecting folder creation or a mount outside the project.
-- The settings apply to every project, so each `protectedFolders` entry is created in every project `oc` opens.
+- At sandbox creation, `oc` refuses symlinks and junctions in protected paths, including `.git`. This prevents a linked parent from redirecting a mount outside the project.
 - The mount lists and gate rules are independent. Add matching edit denies, especially for files that may be absent at sandbox creation.
 - Changes apply at `sbx create`: recreate existing sandboxes.
 - The port is not a setting: `opencode.template.jsonc` has 8080 hard-coded too.
@@ -161,7 +164,7 @@ OpenCode owns the live permission prompt. The host manages one personal rule fil
 - The [gate library](harness/settings/lib/gate/) is shared by the plugin, CLI and TUI. Keep it dependency-free and use erasable TypeScript.
 - The plugin reads `harness/settings/gates.json` on every check. A missing file means no rules. Each entry has `action`, `resource`, `effect` and optional `agent` and `exact` fields. The last matching rule wins per resource. Across resources, deny takes priority over ask, then allow.
 - The CLI and TUI use the same default of `ask`. The [gate guide](harness/settings/lib/gate/gate.md) explains patterns and saved rules.
-- The plugin logs checks to `harness/artifacts/gate.log` (`/home/agent/artifacts/gate.log` in the sandbox). Treat these as untrusted history. Never use a log entry alone as approval.
+- The plugin logs checks to `harness/artifacts/gate.log` (`/home/agent/artifacts/gate.log` in the sandbox). Gate denies explicit requests for this history before evaluating user rules. Approved code can still access shared files. Never use a log entry alone as approval.
 
 ## TUI
 

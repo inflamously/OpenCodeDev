@@ -2,7 +2,7 @@
 
 import childProcess from "node:child_process";
 import {once} from "node:events";
-import {lstatSync, mkdirSync, type Stats} from "node:fs";
+import {lstatSync, type Stats} from "node:fs";
 import {join, posix, win32} from "node:path";
 import {artifacts, llamaHost, name, sandboxVenv, settings} from "./consts.ts";
 import {interruptWorkspace, monitorGate, requireGate} from "./gate.ts";
@@ -75,15 +75,51 @@ async function stopClient(client: childProcess.ChildProcess, exited: Promise<unk
     }
 }
 
+// A disconnected TUI can leave mouse and focus reports flowing into the shell as keystrokes.
+// Send each mode separately for terminals that only handle one DEC mode per sequence.
+const restoreTerminal = [
+    "\x1b[?2026l", // end synchronized output
+    "\x1b[?1049l", // leave the alternate screen
+    "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l", // mouse tracking
+    "\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l", // mouse encodings
+    "\x1b[?1004l\x1b[?2004l", // focus reports and bracketed paste
+    "\x1b[0m\x1b[?25h", // normal attributes and visible cursor
+].join("");
+
+async function waitForClient(client: childProcess.ChildProcess, args: string[]): Promise<number> {
+    const exited = once(client, "exit");
+    const separator = args.indexOf("--");
+    const prompt = separator !== -1 && args[separator + 1] === "run";
+    if (prompt || !process.stdout.isTTY || !process.stdin.isTTY || !client.pid) {
+        const [status] = await exited;
+        return status ?? 1;
+    }
+
+    // Console Ctrl+C can reach both processes. Give sbx time to leave its TUI before
+    // we write the final reset. On Windows even child.kill("SIGINT") kills immediately.
+    let force: NodeJS.Timeout | undefined;
+    const interrupt = () => {
+        force ??= setTimeout(() => client.kill("SIGKILL"), 1000);
+    };
+    process.on("SIGINT", interrupt);
+    try {
+        const [status] = await exited;
+        return force ? 130 : status ?? 1;
+    } finally {
+        clearTimeout(force);
+        await new Promise<void>(resolve => process.stdout.write(restoreTerminal, () => resolve()));
+        process.off("SIGINT", interrupt);
+    }
+}
+
 /** Both interactive and prompt runs must use the checked OpenCode service. */
 export async function runSandbox(args: string[]): Promise<number> {
     const target = await requireGate(asSandboxPath(process.cwd()), args);
     const client = childProcess.spawn("sbx", ["run", "--name", name, ...args], {stdio: "inherit"});
     const controller = new AbortController();
-    const exited = once(client, "exit");
+    const exited = waitForClient(client, args);
     try {
-        const [status] = await Promise.race([exited, monitorGate(target, controller.signal)]);
-        return status ?? 1;
+        return await Promise.race([exited, monitorGate(target, controller.signal)]);
     } catch (error) {
         if (!client.pid) {
             throw error;
@@ -142,7 +178,7 @@ function mountStat(path: string): Stats | undefined {
     return stat;
 }
 
-/** Check each component before mkdir or mount can follow a link outside the workspace. */
+/** Check each component before a mount can follow a link outside the workspace. */
 function protectedPath(dir: string, relative: string) {
     let path = dir;
     let stat: Stats | undefined;
@@ -163,10 +199,7 @@ function gitMountArgs(): string[] {
     return [];
 }
 
-/**
- * Read-only mounts for the workspace paths listed in settings.json.
- * Creates missing folders in `dir`. A folder name taken by a file is skipped with a warning.
- */
+/** Read-only mounts for existing workspace paths listed in settings.json. */
 export function hostPathMountArgs(
     dir: string,
     {protectedFolders, protectedFiles}: RunnerSettings,
@@ -175,13 +208,12 @@ export function hostPathMountArgs(
     for (const folder of protectedFolders) {
         const {path, stat} = protectedPath(dir, folder);
 
-        if (stat && !stat.isDirectory()) {
-            console.error(`${path} is not a folder: not mounting it read-only.`);
+        if (!stat) {
             continue;
         }
-
-        if (!stat) {
-            mkdirSync(path, {recursive: true});
+        if (!stat.isDirectory()) {
+            console.error(`${path} is not a folder: not mounting it read-only.`);
+            continue;
         }
 
         mounts.push(mountReadOnly(path));

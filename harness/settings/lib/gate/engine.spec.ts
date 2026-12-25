@@ -42,6 +42,41 @@ describe("decide: default ask", () => {
   });
 });
 
+describe("decide: private gate history", () => {
+  const rules = [allow("*", "*")];
+
+  it("denies explicit log paths even with a matching allow", () => {
+    for (const path of [
+      "gate.log", "./gate.log", "harness/artifacts/gate.log", "/home/agent/artifacts/gate.log",
+      "I:\\project\\harness\\artifacts\\GATE.LOG",
+    ]) {
+      assert.equal(effect([], "read", path), "deny");
+      assert.equal(effect(rules, "read", path, "build"), "deny");
+    }
+  });
+
+  it("rejects a whole request that includes a history command", () => {
+    for (const command of [
+      "cat '/home/agent/artifacts/gate.log'", 'tail "gate.log"', "head <gate.log",
+      "oc gate log 10", "node ./oc.ts gate log | head",
+    ]) {
+      const result = decide(rules, { action: "shell", resources: ["pwd", command] });
+      assert.equal(result.effect, "deny");
+      assert.deepEqual(result.verdicts, [
+        { resource: "pwd", effect: "allow", rule: 0 },
+        { resource: command, effect: "deny" },
+      ]);
+    }
+  });
+
+  it("leaves other filenames and commands to user rules", () => {
+    for (const resource of ["aggregate.log", "gate.log.ts", "src/cli/gate/log.ts", "oc gate list"]) {
+      assert.equal(effect(rules, "shell", resource), "allow");
+      assert.equal(effect([], "read", resource), "ask");
+    }
+  });
+});
+
 describe("decide: wildcards", () => {
   it("matches the whole value, not a substring", () => {
     const rules = [allow("read", "src/*")];

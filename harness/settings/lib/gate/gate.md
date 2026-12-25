@@ -66,8 +66,13 @@ Use `oc gate list` and `oc gate rm <number>` to undo a saved rule.
 
 ## How decisions work
 
+Gate denies resources that explicitly name `gate.log` or invoke `oc gate log`,
+even when a user rule allows them. This protects against accidental requests for
+sensitive history. Approved scripts and broad directory searches can still read
+the shared file. Host history commands and the Requests tab remain available.
+
 The [plugin](../../plugins/gate/index.ts) reads one ordered list on every check.
-A missing file or [empty list](../../gates.example.json) means every check asks.
+With a missing file or [empty list](../../gates.example.json), other checks ask.
 
 - Each rule has an `action`, a `resource`, an `effect` (`allow`, `deny` or `ask`)
   and an optional `agent`. The last matching rule wins per resource.
@@ -89,7 +94,7 @@ tools that load it automatically. Git cannot recover every uncommitted edit.
 - Keep credentials outside shared directories and accessible Git history. Ignored
   files and read-only mounts are still readable.
 - The [runner](../../../../src/runner/sandbox.ts) requests read-only mounts for the
-  top-level `.git` directory and paths in `settings.json`. Missing files, nested
+  top-level `.git` directory and existing paths in `settings.json`. Missing paths, nested
   repositories and alternate writable paths can remain exposed. Recreate the
   sandbox after changing mounts.
 - Keep the harness outside the writable project. Treat shared artifacts and logs
