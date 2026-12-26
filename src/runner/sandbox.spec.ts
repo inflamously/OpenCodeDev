@@ -8,7 +8,30 @@ import {join} from "node:path";
 import {describe, it, type TestContext} from "node:test";
 import {name, sandboxName} from "./consts.ts";
 import {parseSettings} from "./settings.ts";
-import {asSandboxPath, hasGitMount, hostPathMountArgs, mountReadOnly, sandboxExists} from "./sandbox.ts";
+import {asSandboxPath, hasGitMount, hostPathMountArgs, launchArgs, mountReadOnly, sandboxExists} from "./sandbox.ts";
+
+describe("launchArgs", () => {
+    const model = ["--model", "llamacpp/local-vision"];
+
+    it("selects the vision profile only for a leading --vision", () => {
+        assert.deepEqual(launchArgs([]), {vision: false, runArgs: []});
+        assert.deepEqual(launchArgs(["--vision"]), {vision: true, runArgs: ["--", ...model]});
+        assert.deepEqual(launchArgs(["--vision", "-w", "docs", "--", "--continue"]).runArgs,
+            ["-w", "docs", "--", "--continue", ...model]);
+        assert.deepEqual(launchArgs(["--", "--vision"]), {vision: false, runArgs: ["--", "--vision"]});
+        assert.deepEqual(launchArgs(["-p", "--vision"]), {vision: false, runArgs: ["--", "run", "--vision"]});
+    });
+
+    it("forwards the prompt and file options and rejects conflicting model selections", () => {
+        for (const flag of ["-p", "--prompt"]) {
+            assert.deepEqual(launchArgs(["--vision", flag, "describe", "-f", "shot.png"]).runArgs,
+                ["--", "run", "describe", "-f", "shot.png", ...model]);
+            assert.throws(() => launchArgs(["--vision", flag]), /Usage/);
+            assert.throws(() => launchArgs(["--vision", flag, "describe", "-m", "other"]), /already selects/);
+        }
+        assert.throws(() => launchArgs(["--vision", "--", "--model=other"]), /already selects/);
+    });
+});
 
 describe("sandboxName", () => {
     it("separates same-named projects and reuses a project through a directory alias", (t) => {

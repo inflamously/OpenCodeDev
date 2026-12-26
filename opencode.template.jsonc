@@ -13,6 +13,11 @@
           "name": "local",
           "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
           "limit": { "context": __CUSTOM_OC_INPUT_CTX__, "output": __CUSTOM_OC_OUTPUT_CTX__ }
+        },
+        "local-vision": {
+          "name": "local-vision",
+          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] },
+          "limit": { "context": __CUSTOM_OC_INPUT_CTX__, "output": __CUSTOM_OC_OUTPUT_CTX__ }
         }
       }
     }

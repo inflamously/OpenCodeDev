@@ -23,8 +23,11 @@ net.connect = () => {
     });
     return socket;
 };
-globalThis.fetch = async () => ({ok: existsSync("ready")});
-childProcess.spawn = () => {
+globalThis.fetch = async url => url.endsWith("/props")
+    ? {ok: !existsSync("unknown"), json: async () => ({modalities: {vision: existsSync("projector")}})}
+    : {ok: existsSync("ready")};
+childProcess.spawn = (cmd, args) => {
+    appendFileSync("args", JSON.stringify(args));
     appendFileSync("starts", "start\\n");
     const child = new EventEmitter();
     child.pid = process.pid;
@@ -37,19 +40,70 @@ childProcess.spawn = () => {
 };
 syncBuiltinESMExports();
 const {ensureModelService} = await import("./src/runner/llama.ts");
-await ensureModelService();
+await ensureModelService(existsSync("vision"));
 `;
 
 function fixture(t: TestContext) {
     const cwd = mkdtempSync(join(tmpdir(), "oc-loader-"));
     t.after(() => rmSync(cwd, {recursive: true, force: true}));
     cpSync(import.meta.dirname, join(cwd, "src/runner"), {recursive: true});
-    const env = {...process.env, HOME: cwd, USERPROFILE: cwd, CUSTOM_OC_LLAMA_MODEL: "fake", CUSTOM_OC_LLAMA_INPUT_CONTEXT: "1"};
+    const env = {...process.env, HOME: cwd, USERPROFILE: cwd, CUSTOM_OC_LLAMA_MODEL: "fake", CUSTOM_OC_LLAMA_INPUT_CONTEXT: "1",
+        CUSTOM_OC_LLAMA_FLAGS: "-np 1 --no-mmproj --jinja"};
     const args = ["--input-type=module", "-e", launcher];
     const start = () => spawnSync(process.execPath, args, {cwd, env, encoding: "utf8", timeout: 5000});
     const file = (name: string) => join(cwd, name);
     return {start, file, args, cwd, env};
 }
+
+it("uses the same model with a projector only on vision launches", (t) => {
+    const {start, file, env} = fixture(t);
+    writeFileSync(file("ready"), "");
+    for (const flags of ["-np 1 --no-mmproj --jinja", "-np 1 --jinja"]) {
+        env.CUSTOM_OC_LLAMA_FLAGS = flags;
+        const result = start();
+        assert.equal(result.status, 0, result.stderr);
+        const args = JSON.parse(readFileSync(file("args"), "utf8"));
+        assert.deepEqual(args.slice(-6), ["--alias", "local", "-np", "1", "--jinja", "--no-mmproj"]);
+        rmSync(file("args"));
+    }
+
+    env.CUSTOM_OC_LLAMA_FLAGS = "-np 1 --no-mmproj --jinja";
+    writeFileSync(file("vision"), "");
+    writeFileSync(file("projector"), "");
+    const result = start();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(file("args"), "utf8")), [
+        "-hf", "fake", "-c", "1", "--port", "8080", "--host", "127.0.0.1",
+        "--alias", "local-vision", "-np", "1", "--jinja",
+    ]);
+});
+
+it("stops a new server if vision was requested but no projector loaded", (t) => {
+    const {start, file} = fixture(t);
+    writeFileSync(file("ready"), "");
+    writeFileSync(file("vision"), "");
+    const result = start();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /compatible mmproj/);
+    assert.ok(existsSync(file("stops")));
+    assert.ok(!existsSync(file(".oc-llama-8080.lock")));
+});
+
+it("checks existing server modes without stopping or replacing the listener", (t) => {
+    const {start, file} = fixture(t);
+    for (const flag of ["listening", "ready", "vision"]) writeFileSync(file(flag), "");
+    assert.match(start().stderr, /text-only mode/);
+    writeFileSync(file("projector"), "");
+    assert.equal(start().status, 0);
+    writeFileSync(file("unknown"), "");
+    assert.match(start().stderr, /Cannot verify vision/);
+    rmSync(file("vision"));
+    assert.equal(start().status, 0);
+    rmSync(file("unknown"));
+    assert.match(start().stderr, /in vision mode/);
+    assert.ok(!existsSync(file("starts")));
+    assert.ok(!existsSync(file("stops")));
+});
 
 it("blocks a second launch before the first loader binds its port", async (t) => {
     const {start, file, args, cwd, env} = fixture(t);

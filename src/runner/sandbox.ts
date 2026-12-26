@@ -4,7 +4,7 @@ import childProcess from "node:child_process";
 import {once} from "node:events";
 import {lstatSync, type Stats} from "node:fs";
 import {join, posix, win32} from "node:path";
-import {artifacts, llamaHost, name, sandboxVenv, settings} from "./consts.ts";
+import {artifacts, llamaHost, name, sandboxVenv, settings, visionAlias} from "./consts.ts";
 import {interruptWorkspace, monitorGate, requireGate} from "./gate.ts";
 import type {OcProcessInstance} from "./model.ts";
 import {loadSettings, type RunnerSettings, settingsFile} from "./settings.ts";
@@ -149,10 +149,28 @@ export function promptArgs(args: string[]): string[] | undefined {
         return undefined;
     }
     if (!args[1]) {
-        console.error('Usage: oc -p "<prompt>" [opencode run flags...]');
-        process.exit(1);
+        throw new Error('Usage: oc [--vision] -p "<prompt>" [opencode run flags...]');
     }
     return ["--", "run", ...args.slice(1)];
+}
+
+/** Only consume a leading --vision. Keep sbx arguments before -- and OpenCode options after it. */
+export function launchArgs(args: string[]) {
+    const vision = args[0] === "--vision";
+    const rest = vision ? args.slice(1) : args;
+    const prompt = promptArgs(rest);
+    const runArgs = prompt ?? [...rest];
+    if (vision) {
+        if (!runArgs.includes("--")) runArgs.push("--");
+        const start = prompt ? 3 : runArgs.indexOf("--") + 1;
+        const end = runArgs.indexOf("--", start);
+        const options = runArgs.slice(start, end === -1 ? undefined : end);
+        if (options.some(arg => arg === "-m" || arg === "--model" || arg.startsWith("--model="))) {
+            throw new Error("--vision already selects the local vision profile. Omit --model or -m.");
+        }
+        runArgs.splice(start + options.length, 0, "--model", `llamacpp/${visionAlias}`);
+    }
+    return {vision, runArgs};
 }
 
 /** `.git` of the project folder (the workspace). */

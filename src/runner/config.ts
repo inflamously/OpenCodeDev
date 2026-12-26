@@ -2,7 +2,7 @@
 
 import {existsSync, readdirSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
-import {envKeys, root, settings, templateKeys} from "./consts.ts";
+import {envKeys, root, settings, templateKeys, visionAlias} from "./consts.ts";
 import {env_flag} from "./env.ts";
 import {createHash} from "node:crypto";
 
@@ -10,7 +10,7 @@ import {createHash} from "node:crypto";
  * Create the user's config from the template on first run; never overwrite it afterwards.
  * It lives in harness/settings (a folder mount), so host edits reach the sandbox live.
  */
-export function ensureConfig(): void {
+export function ensureConfig(vision = false): void {
     const templateFilepath = join(root, "opencode.template.jsonc")
     const templateData = readFileSync(templateFilepath, "utf8")
     const templateHash = createHash("sha256").update(templateData).digest("hex")
@@ -30,7 +30,13 @@ export function ensureConfig(): void {
     }
 
     const configFilepath = join(settings, "opencode.config.jsonc");
-    if (existsSync(configFilepath)) return;
+    if (existsSync(configFilepath)) {
+        // Older personal configs predate the second profile. Never regenerate them in place.
+        if (vision && !readFileSync(configFilepath, "utf8").includes(`"${visionAlias}"`)) {
+            throw new Error(`Add the "${visionAlias}" entry from ${templateFilepath} under providers.llamacpp.models in ${configFilepath}, using your local model's limits.`);
+        }
+        return;
+    }
 
     writeFileSync(
         configFilepath,

@@ -8,6 +8,7 @@ export const root = join(import.meta.dirname, "..", "..");
 export const settings = join(root, "harness", "settings");
 export const artifacts = join(root, "harness", "artifacts");
 export const port = 8080;
+export const visionAlias = "local-vision";
 
 const invalidNameChars = /[^a-z0-9]+/g;
 const edgeHyphens = /^-+|-+$/g;

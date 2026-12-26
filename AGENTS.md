@@ -11,13 +11,15 @@ Never read, search, copy or display the real `gate.log`. It can contain sensitiv
 `oc.ts` runs with Node 22.18+ (native TypeScript, no build step) and is installed with `npm link`. On each run it:
 
 1. Loads `.env` from the repo root.
-2. Reuses a healthy `llama-server` on `127.0.0.1:8080` or starts one if the port is free. The per-user startup lock `~/.oc-llama-8080.lock` prevents concurrent launches from loading multiple models before the port opens. It tracks the launcher PID, then the server PID, until `/health` succeeds. A later launch can reclaim a dead process's lock. While waiting, `oc` prints new lines from `llama-server.log` in the repo root (git-ignored) and exits if the server dies.
-3. Creates the config if missing (see below).
+2. Creates the config if missing (see below).
+3. Reuses a healthy `llama-server` on `127.0.0.1:8080` or starts one if the port is free. The per-user startup lock `~/.oc-llama-8080.lock` prevents concurrent launches from loading multiple models before the port opens. It tracks the launcher PID, then the server PID, until `/health` succeeds. A later launch can reclaim a dead process's lock. While waiting, `oc` prints new lines from `llama-server.log` in the repo root (git-ignored) and exits if the server dies.
 4. Creates sandbox `oc-<folder>-<path-hash>` if missing and requests access to llama-server on each launch (see Network).
 5. Checks the workspace's OpenCode service for the active Gate server plugin. An unsuccessful check exits with status 1 before launching a session.
 6. Runs `sbx run --name oc-<folder>-<path-hash>`, forwarding extra args and monitoring Gate until the client exits.
 
 `oc -p "<prompt>" [opencode run flags...]` does the same, but runs `sbx run --name oc-<folder>-<path-hash> -- run <prompt> ...` (`promptArgs()` in `src/runner/sandbox.ts`): `sbx` passes everything after `--` to the agent, and `opencode run` answers without the TUI. Hand-off flow: Claude Code writes a plan to `harness/artifacts/plans/<name>.md`, then `oc -p "Follow the plan in /home/agent/artifacts/plans/<name>.md"`. For this handoff, configure the necessary plan directory and read permissions. Headless runs cannot answer `ask`, so automated rules should only allow or deny.
+
+Use `oc --vision` or `oc --vision -p "Describe this screenshot" -f screenshot.png` with a file in the project. The leading flag selects `llamacpp/local-vision` in the same sandbox. Plain `oc` uses `local` with `--no-mmproj`. Vision removes that flag for this launch so `-hf` can fetch the matching projector for the same model. Vision requires `/props` to report `modalities.vision: true`. Close the session that owns port 8080 before switching modes. The launcher leaves other processes alone.
 
 Subcommands skip all of the above:
 
@@ -142,6 +144,7 @@ cp -n harness/settings/settings.example.json harness/settings/settings.json
 
 - `opencode.template.jsonc` (tracked) is the template. `__CUSTOM_OC_INPUT_CTX__` / `__CUSTOM_OC_OUTPUT_CTX__` are replaced with `CUSTOM_OC_LLAMA_INPUT_CONTEXT` / `CUSTOM_OC_LLAMA_OUTPUT_CONTEXT` from `.env`. Placeholder and key names live in `templateKeys` / `envKeys` in `src/runner/consts.ts`.
 - `src/runner/config.ts` → `ensureConfig()` creates `harness/settings/opencode.config.jsonc` from the template **only if it does not exist**. It is the user's customizable config: git-ignored and never overwritten. Deleting it regenerates it.
+- For an older personal config, duplicate `providers.llamacpp.models.local` as `local-vision`, change its name to `local-vision` and set its `capabilities.input` to `["text", "image"]`. Keep the original text profile as the default.
 - `OPENCODE_CONFIG=/home/agent/custom-oc/opencode.config.jsonc`. Do not mount the config as a single file: single-file bind mounts go stale when an editor replaces the file (new inode). Keep it inside the folder-mounted `harness/settings`.
 - Sandbox mounts and env are fixed at `sbx create`. Recreate the affected sandbox to apply changes.
 
