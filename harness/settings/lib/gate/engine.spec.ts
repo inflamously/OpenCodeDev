@@ -98,15 +98,15 @@ describe("decide: wildcards", () => {
   });
 
   it("treats regex characters literally", () => {
-    const rules = [allow("read", "a.ts"), allow("shell", "echo $(x) [y] {z} a+b ^c | d \\e")];
+    const rules = [allow("read", "a.ts"), allow("read", "echo $(x) [y] {z} a+b ^c | d \\e")];
     assert.equal(effect(rules, "read", "a.ts"), "allow");
     assert.equal(effect(rules, "read", "aXts"), "ask");
-    assert.equal(effect(rules, "shell", "echo $(x) [y] {z} a+b ^c | d \\e"), "allow");
+    assert.equal(effect(rules, "read", "echo $(x) [y] {z} a+b ^c | d \\e"), "allow");
   });
 
   it("matches across newlines", () => {
     assert.equal(effect([deny("shell", "*rm*")], "shell", "echo\nrm x"), "deny");
-    assert.equal(effect([allow("shell", "echo *")], "shell", "echo a\nb"), "allow");
+    assert.equal(effect([allow("shell", "echo *")], "shell", "echo a\nb"), "ask");
   });
 });
 
@@ -207,9 +207,34 @@ describe("saved requests", () => {
   });
 
   it("distinguishes literal requests from user-written patterns", () => {
-    const rule = {...allow("shell", "ls *.ts ?"), exact: true};
-    assert.equal(effect([rule], "shell", "ls *.ts ?"), "allow");
-    assert.equal(effect([rule], "shell", "ls a.ts b"), "ask");
-    assert.equal(effect([rule, deny("shell", "ls *")], "shell", "ls *.ts ?"), "deny");
+    const rule = {...allow("read", "ls *.ts ?"), exact: true};
+    assert.equal(effect([rule], "read", "ls *.ts ?"), "allow");
+    assert.equal(effect([rule], "read", "ls a.ts b"), "ask");
+    assert.equal(effect([rule, deny("read", "ls *")], "read", "ls *.ts ?"), "deny");
+  });
+});
+
+describe("approval limits", () => {
+  it("folds case only for denies, including exact rules", () => {
+    for (const exact of [true, false]) {
+      assert.equal(effect([allow("read", "*"), {...deny("read", ".env"), exact}], "read", ".ENV"), "deny");
+      assert.equal(effect([{...allow("read", ".env"), exact}], "read", ".ENV"), "ask");
+    }
+  });
+
+  it("asks on shell expansion even with exact approvals and keeps explicit denies", () => {
+    const rules = [allow("shell", "git diff *"), deny("shell", "*.env")];
+    for (const arg of [".en?", ".e*", "[ab]", "{x,y}", "~/file", "$HOME", "$(pwd)", "'abc'", "a; b", "a|b"]) {
+      const command = "git diff " + arg;
+      assert.equal(effect(rules, "shell", command), "ask");
+      assert.equal(effect([{...allow("shell", command), exact: true}], "shell", command), "ask");
+    }
+    assert.equal(effect(rules, "shell", "git diff *.ENV"), "deny");
+    assert.equal(effect(rules, "shell", "git diff HEAD~1"), "allow");
+  });
+
+  it("requires review when grep omits its target paths", () => {
+    assert.equal(effect([allow("*", "*")], "grep", "example"), "ask");
+    assert.equal(effect([deny("*", "*")], "grep", "example"), "deny");
   });
 });

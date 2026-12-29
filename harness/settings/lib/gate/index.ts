@@ -7,7 +7,7 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Effect, isEffect, type Rule } from "./engine.ts";
 
-export { decide, defaultEffect, type Effect, type Rule } from "./engine.ts";
+export { decide, defaultEffect, isEffect, type Effect, type Rule } from "./engine.ts";
 
 // Resolved relative to this file so they work on both sides:
 //   host:    harness/settings/gates.json        harness/artifacts/gate.log

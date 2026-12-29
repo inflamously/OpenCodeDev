@@ -1,18 +1,21 @@
 // sbx sandbox: create it on first run and launch it.
 
 import childProcess from "node:child_process";
+import {randomUUID} from "node:crypto";
 import {once} from "node:events";
-import {lstatSync, type Stats} from "node:fs";
+import {lstatSync, readFileSync, renameSync, type Stats, writeFileSync} from "node:fs";
+import {homedir} from "node:os";
 import {join, posix, win32} from "node:path";
 import {promisify} from "node:util";
 import {artifacts, llamaHost, name, sandboxVenv, settings} from "./consts.ts";
+import {executable} from "./executable.ts";
 import {interruptWorkspace, monitorGate, requireGate} from "./gate.ts";
 import type {OcProcessInstance} from "./model.ts";
 import {loadSettings, type RunnerSettings, settingsFile} from "./settings.ts";
 
 /** Only a successful names-only listing can establish that a sandbox is missing. */
 export function sandboxExists(): boolean {
-    const ls = childProcess.spawnSync("sbx", ["ls", "--quiet"], {
+    const ls = childProcess.spawnSync(executable("sbx"), ["ls", "--quiet"], {
         stdio: ["inherit", "pipe", "inherit"],
         encoding: "utf8",
     });
@@ -48,17 +51,19 @@ export function asSandboxPath(hostPath: string): string {
 export async function prepareSandboxWhileLoading(config: RunnerSettings, signal: AbortSignal): Promise<void> {
     const exec = promisify(childProcess.execFile);
     try {
-        const listing = await exec("sbx", ["ls", "--quiet"], {signal});
+        const listing = await exec(executable("sbx"), ["ls", "--quiet"], {signal});
         if (listing.stderr) process.stderr.write(listing.stderr);
         if (listedSandbox(listing.stdout)) return;
 
         signal.throwIfAborted();
         // Keep setup messages separate from the client's JSON output.
-        const creation = exec("sbx", buildSbxArgs(config), {signal});
+        const args = buildSbxArgs(config);
+        const creation = exec(executable("sbx"), args, {signal});
         creation.child?.stdin?.end();
         creation.child?.stdout?.pipe(process.stderr, {end: false});
         creation.child?.stderr?.pipe(process.stderr, {end: false});
         await creation;
+        rememberMounts(args);
     } catch (e) {
         const message = e instanceof Error ? e.message : e;
         throw new Error(`Cannot prepare sandbox ${name} with ${settingsFile}: ${message}`);
@@ -68,15 +73,19 @@ export async function prepareSandboxWhileLoading(config: RunnerSettings, signal:
 /** With a healthy server already running, prepare the sandbox directly. */
 export function ensureSandbox(config = loadSettings()): void {
     if (!sandboxExists()) {
-        const created = sbx(buildSbxArgs(config));
+        const args = buildSbxArgs(config);
+        const created = sbx(args);
         if (created.status !== 0) process.exit(created.status);
+        rememberMounts(args);
     }
     allowModelAccess();
 }
 
 /** Grant access only once the server has passed its health and mode checks. */
 export function allowModelAccess(): void {
-    const allowed = sbx(["policy", "allow", "network", "--sandbox", name, llamaHost]);
+    // This provider uses the OpenAI chat endpoint. Do not grant the whole port.
+    const allowed = sbx(["policy", "allow", "network", "--sandbox", name, llamaHost,
+        "--method", "POST", "--path", "/v1/chat/completions"]);
     if (allowed.status !== 0) {
         console.error(`Could not allow llama-server at ${llamaHost} for ${name}.`);
         process.exit(allowed.status);
@@ -131,10 +140,20 @@ async function waitForClient(client: childProcess.ChildProcess, args: string[]):
 }
 
 /** Both interactive and prompt runs must use the checked OpenCode service. */
-export async function runSandbox(args: string[]): Promise<number> {
+export async function runSandbox(args: string[], config = loadSettings()): Promise<number> {
+    const check = mountReview(config);
+    check();
+    try {
+        return await runWithGate(args);
+    } finally {
+        check();
+    }
+}
+
+async function runWithGate(args: string[]): Promise<number> {
     const target = await requireGate(asSandboxPath(process.cwd()), args);
     performance.mark("oc:gate-ready");
-    const client = childProcess.spawn("sbx", ["run", "--name", name, ...args], {stdio: "inherit"});
+    const client = childProcess.spawn(executable("sbx"), ["run", "--name", name, ...args], {stdio: "inherit"});
     const controller = new AbortController();
     const exited = waitForClient(client, args);
     try {
@@ -252,6 +271,44 @@ export function hostPathMountArgs(
     return mounts;
 }
 
+// Keep a record of what we actually requested, outside the shared project.
+// We cannot reconstruct the original mounts of an older sandbox from today's files.
+const mountRecord = join(homedir(), `.${name}.mounts.json`);
+
+function rememberMounts(args: string[]) {
+    const mounts = args.filter(arg => arg.endsWith(":ro"));
+    // Replace our record atomically without writing through a preexisting link.
+    const temp = mountRecord + "." + randomUUID();
+    writeFileSync(temp, JSON.stringify(mounts), {mode: 0o600, flag: "wx"});
+    renameSync(temp, mountRecord);
+}
+
+function mountReview(config: RunnerSettings) {
+    let mounted = new Set<string>();
+    try {
+        const saved: unknown = JSON.parse(readFileSync(mountRecord, "utf8"));
+        if (!Array.isArray(saved) || !saved.every(item => typeof item === "string")) throw new Error();
+        mounted = new Set(saved);
+    } catch {
+        console.error(`Cannot verify original read-only mounts for ${name}. Review existing paths before trusting them.`);
+    }
+    const paths = new Set([".git", "AGENTS.md", ...config.protectedFolders, ...config.protectedFiles]);
+    const warned = new Set<string>();
+    return () => {
+        for (const relative of paths) {
+            if (warned.has(relative)) continue;
+            try {
+                const {path, stat} = protectedPath(process.cwd(), relative);
+                if (!stat || mounted.has(mountReadOnly(path))) continue;
+            } catch {
+                // A new symlink or an inaccessible parent also needs review. Never follow it.
+            }
+            console.error(`Review ${JSON.stringify(relative)} before using it on the host. Read-only mount unverified in ${name}.`);
+            warned.add(relative);
+        }
+    };
+}
+
 function buildSbxArgs(config: RunnerSettings): string[] {
     return [
         "create", "opencode", "--name", name,
@@ -267,7 +324,7 @@ function buildSbxArgs(config: RunnerSettings): string[] {
 
 /** Run the sbx CLI synchronously, inheriting stdio. */
 function sbx(args: string[]) {
-    const process = childProcess.spawnSync("sbx", args, {stdio: "inherit", encoding: "utf8"});
+    const process = childProcess.spawnSync(executable("sbx"), args, {stdio: "inherit", encoding: "utf8"});
 
     return {
         kind: 'sync',

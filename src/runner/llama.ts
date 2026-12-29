@@ -9,6 +9,8 @@ import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {envKeys, port, root} from "./consts.ts";
 import {env_flag, llamaFlags} from "./env.ts";
+import {executable} from "./executable.ts";
+import {ensureKeyFile, serverProps} from "./llama-auth.ts";
 import {cachedModel} from "./llama-cache.ts";
 import {claimStartup} from "./llama-lock.ts";
 
@@ -112,7 +114,7 @@ async function finishStartup(
         let modelReady = false;
         const ready = async () => {
             await waitUntilHealthy(child, controller.signal, timeoutMs);
-            if (vision) await checkMode(vision, false);
+            await checkMode(vision, false);
             modelReady = true;
             performance.mark("oc:model-ready");
         };
@@ -149,18 +151,8 @@ export async function existingServerReady(vision: boolean): Promise<boolean> {
 
 /** Health alone doesn't tell us whether -hf found and loaded a vision projector. */
 async function checkMode(vision: boolean, existing: boolean): Promise<void> {
-    let enabled: unknown;
-    try {
-        const response = await fetch(`http://${host}:${port}/props`, {signal: AbortSignal.timeout(3000)});
-        if (response.ok) {
-            const props = await response.json() as {modalities?: {vision?: unknown}};
-            enabled = props?.modalities?.vision;
-        } else {
-            await response.body?.cancel();
-        }
-    } catch {
-        // Older servers can still serve text without reporting modalities.
-    }
+    const props = await serverProps();
+    const enabled = props?.modalities?.vision;
     if (typeof enabled !== "boolean") {
         if (!vision) return;
         throw new Error(`Cannot verify vision on port ${port}. Check llama-server /props for modalities.vision.`);
@@ -179,6 +171,7 @@ async function checkServiceHealth(timeoutMs = 3000, signal?: AbortSignal): Promi
         const timeout = AbortSignal.timeout(timeoutMs);
         const response = await fetch(`http://${host}:${port}/health`, {
             signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+            redirect: "error",
         });
         await response.body?.cancel();
         return response.ok;
@@ -196,6 +189,10 @@ function llamaArgs(vision: boolean, revision?: string) {
     }
 
     const flags = (llamaFlags(vision).match(/\S+/g) ?? []).filter(flag => flag !== "--no-mmproj");
+    if (flags.some(flag => /^--(?:api[-_]key(?:[-_]file)?|host|port)(?:=|$)/.test(flag)) ||
+        process.env.LLAMA_API_KEY || process.env.LLAMA_ARG_API_KEY_FILE) {
+        throw new Error("oc manages the llama API key and loopback address. Remove conflicting llama flags or key variables.");
+    }
     if (!vision) flags.push("--no-mmproj");
 
     // Let llama.cpp select the matching projector and honor explicit HF file overrides.
@@ -208,6 +205,7 @@ function llamaArgs(vision: boolean, revision?: string) {
         "-c", env_flag(envKeys.inputContext),
         "--port", String(port),
         "--host", host,
+        "--api-key-file", ensureKeyFile(),
         "--alias", "local",
         ...flags,
     ];
@@ -229,7 +227,7 @@ async function startLlama(vision: boolean, options: StartupOptions): Promise<Chi
     const log = openSync(logPath, "a");
     try {
         performance.mark("oc:server-start", {detail: cached ?? null});
-        const child = spawn("llama-server", args, {
+        const child = spawn(executable("llama-server"), args, {
             detached: !options.warm,
             stdio: ["ignore", log, log],
             windowsHide: true,

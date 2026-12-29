@@ -4,6 +4,7 @@ import {once} from "node:events";
 import {freemem, totalmem} from "node:os";
 import {join} from "node:path";
 import {createInterface} from "node:readline";
+import {findExecutable} from "../src/runner/executable.ts";
 import {ResponseTimes, trialTimings, type Milestones} from "./measure.ts";
 
 export async function runPair(args: string[], memory: boolean, timeoutSeconds: number, revision?: string) {
@@ -95,16 +96,17 @@ function startMemoryMonitor() {
     }, intervalMs);
 
     // Query only device numbers and memory usage. Missing NVIDIA tools are OK.
-    const gpu = spawn("nvidia-smi", [
+    const monitor = findExecutable("nvidia-smi");
+    const gpu = monitor ? spawn(monitor, [
         "--query-gpu=index,memory.used",
         "--format=csv,noheader,nounits",
         "-lms", String(intervalMs),
-    ], {windowsHide: true, stdio: ["ignore", "pipe", "ignore"]});
+    ], {windowsHide: true, stdio: ["ignore", "pipe", "ignore"]}) : undefined;
 
     const peakByDevice: Record<string, number> = {};
-    gpu.on("error", () => {}); // no readings gives a null VRAM result
-    const readings = createInterface({input: gpu.stdout});
-    readings.on("line", line => {
+    gpu?.on("error", () => {}); // no readings gives a null VRAM result
+    const readings = gpu && createInterface({input: gpu.stdout});
+    readings?.on("line", line => {
         const match = /^(\d+),\s*(\d+)$/.exec(line);
         if (!match) return;
         const device = match[1]!;
@@ -114,9 +116,9 @@ function startMemoryMonitor() {
 
     function stop() {
         clearInterval(timer);
-        readings.close();
+        readings?.close();
         // Stop only this monitor's nvidia-smi child.
-        if (gpu.pid && gpu.exitCode === null) gpu.kill();
+        if (gpu?.pid && gpu.exitCode === null) gpu.kill();
     }
 
     function peaks() {

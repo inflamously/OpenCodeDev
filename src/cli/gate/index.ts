@@ -1,6 +1,7 @@
 // `oc gate`: manage and test the gate rules used by the OpenCode gate plugin.
 
 import { defaultEffect, gatesFile } from "../../../harness/settings/lib/gate/index.ts";
+import { escapeField } from "./format.ts";
 import { showLog } from "./log.ts";
 import { add, list, rm } from "./rules.ts";
 import { test } from "./test.ts";
@@ -43,11 +44,11 @@ export function gate(argv: string[]): number {
         console.log(usage);
         return 0;
       default:
-        console.error(`Unknown command: ${cmd}\n\n${usage}`);
+        console.error(`Unknown command: ${escapeField(cmd)}\n\n${usage}`);
         return 1;
     }
   } catch (e) {
-    console.error((e as Error).message);
+    console.error(escapeField((e as Error).message));
     return 1;
   }
 }

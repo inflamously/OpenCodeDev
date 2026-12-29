@@ -1,4 +1,5 @@
 // Exercise startup in isolated processes with a fake loader. Never run the host's llama-server.
+import {fakeBin} from "./test-bin.ts";
 import assert from "node:assert/strict";
 import {spawn, spawnSync} from "node:child_process";
 import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
@@ -11,7 +12,8 @@ const launcher = `
 import childProcess from "node:child_process";
 import net from "node:net";
 import {EventEmitter} from "node:events";
-import {appendFileSync, existsSync} from "node:fs";
+import {appendFileSync, existsSync, readFileSync} from "node:fs";
+import {basename} from "node:path";
 import {syncBuiltinESMExports} from "node:module";
 
 net.connect = () => {
@@ -23,11 +25,17 @@ net.connect = () => {
     });
     return socket;
 };
-globalThis.fetch = async url => url.endsWith("/props")
-    ? {ok: !existsSync("unknown"), json: async () => ({modalities: {vision: existsSync("projector")}})}
-    : {ok: existsSync("ready")};
+globalThis.fetch = async (url, options) => {
+    if (!url.endsWith("/props")) return {ok: existsSync("ready")};
+    if (options.redirect !== "error") throw new Error("Unexpected redirect policy");
+    if (!options.headers) return {status: existsSync("unprotected") ? 200 : 401};
+    const key = readFileSync("harness/settings/llama-api-key", "utf8");
+    if (options.headers.Authorization !== "Bearer " + key) throw new Error("Missing test authorization");
+    if (existsSync("reject-key")) return {status: 401, ok: false};
+    return {ok: true, json: async () => existsSync("unknown") ? {} : {modalities: {vision: existsSync("projector")}}};
+};
 childProcess.spawn = (cmd, args, options) => {
-    if (cmd !== "llama-server") throw new Error("Unexpected command: " + cmd);
+    if (basename(cmd, ".exe") !== "llama-server") throw new Error("Unexpected command: " + cmd);
     appendFileSync("args", JSON.stringify(args));
     appendFileSync("starts", "start\\n");
     const child = new EventEmitter();
@@ -60,7 +68,9 @@ function fixture(t: TestContext) {
     const cwd = mkdtempSync(join(tmpdir(), "oc-loader-"));
     t.after(() => rmSync(cwd, {recursive: true, force: true}));
     cpSync(import.meta.dirname, join(cwd, "src/runner"), {recursive: true});
-    const env = {...process.env, HOME: cwd, USERPROFILE: cwd, HF_HUB_CACHE: join(cwd, "model cache"),
+    mkdirSync(join(cwd, "harness/settings"), {recursive: true});
+    writeFileSync(join(cwd, "harness/settings/llama-api-key"), "a".repeat(64), {mode: 0o600});
+    const env = {...process.env, LLAMA_API_KEY: "", LLAMA_ARG_API_KEY_FILE: "", PATH: fakeBin(t), HOME: cwd, USERPROFILE: cwd, HF_HUB_CACHE: join(cwd, "model cache"),
         CUSTOM_OC_LLAMA_SOURCE: "auto", LLAMA_ARG_HF_FILE: "", CUSTOM_OC_LLAMA_MODEL: "fake", CUSTOM_OC_LLAMA_INPUT_CONTEXT: "1",
         CUSTOM_OC_LLAMA_TEXT_LOAD_MODE: "", CUSTOM_OC_LLAMA_FLAGS: "-np 1 --no-mmproj --jinja"};
     const args = ["--input-type=module", "-e", launcher];
@@ -234,7 +244,7 @@ it("uses the same model with a projector only on vision launches", (t) => {
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(readFileSync(file("args"), "utf8")), [
         "-hf", "fake", "-c", "1", "--port", "8080", "--host", "127.0.0.1",
-        "--alias", "local", "-np", "1", "--jinja",
+        "--api-key-file", file("harness/settings/llama-api-key"), "--alias", "local", "-np", "1", "--jinja",
     ]);
 });
 
@@ -304,4 +314,41 @@ it("recovers a dead owner's lock and releases it after a failed load", (t) => {
     const result = start();
     assert.match(result.stderr, /exited \(1\) before it became healthy/);
     assert.ok(!existsSync(lock));
+});
+
+it("creates a private server key and passes only its filename, including on warm starts", t => {
+    const {file, warm} = fixture(t);
+    const path = file("harness/settings/llama-api-key");
+    rmSync(path);
+    writeFileSync(file("ready"), "");
+    const result = warm();
+    assert.equal(result.status, 0, result.stderr);
+    const key = readFileSync(path, "utf8");
+    assert.match(key, /^[a-f0-9]{64}$/);
+    const args = JSON.parse(readFileSync(file("args"), "utf8"));
+    assert.equal(args[args.indexOf("--api-key-file") + 1], path);
+    assert.ok(!(args.join(" ") + result.stdout + result.stderr).includes(key));
+});
+
+it("refuses unauthenticated and differently keyed listeners without stopping them", t => {
+    const {file, start} = fixture(t);
+    for (const flag of ["listening", "ready", "unprotected"]) writeFileSync(file(flag), "");
+    assert.match(start().stderr, /Cannot confirm API key protection/);
+    rmSync(file("unprotected"));
+    writeFileSync(file("reject-key"), "");
+    assert.match(start().stderr, /Authenticated .*401/);
+    assert.ok(!existsSync(file("starts")));
+    assert.ok(!existsSync(file("stops")));
+});
+
+it("rejects malformed keys and conflicting server options before spawn", t => {
+    const {file, env, start} = fixture(t);
+    env.CUSTOM_OC_LLAMA_FLAGS = "--api-key dummy";
+    assert.match(start().stderr, /manages the llama API key/);
+    env.CUSTOM_OC_LLAMA_FLAGS = "--host=0.0.0.0";
+    assert.match(start().stderr, /loopback/);
+    env.CUSTOM_OC_LLAMA_FLAGS = "";
+    writeFileSync(file("harness/settings/llama-api-key"), "broken");
+    assert.match(start().stderr, /unsafe private/);
+    assert.ok(!existsSync(file("starts")));
 });

@@ -6,12 +6,13 @@ import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {envKeys, port} from "../src/runner/consts.ts";
 import {env_flag, llamaFlags, loadEnv} from "../src/runner/env.ts";
+import {executable} from "../src/runner/executable.ts";
 import {existingServerReady} from "../src/runner/llama.ts";
 import {liveReport, prompt} from "./startup.ts";
 
 function loadingFlags() {
     // Builds differ. Only pass known switches advertised by the installed binary.
-    const help = execFileSync("llama-server", ["--help"], {
+    const help = execFileSync(executable("llama-server"), ["--help"], {
         encoding: "utf8", windowsHide: true, timeout: 10000,
     });
     const flags = [];

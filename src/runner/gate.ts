@@ -3,6 +3,7 @@ import {posix} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs, promisify} from "node:util";
 import {name} from "./consts.ts";
+import {executable} from "./executable.ts";
 
 const gatePath = "/home/agent/custom-oc/plugins/gate";
 const checkInterval = 1000;
@@ -67,7 +68,7 @@ async function api({directory, server}: Target, operation: string, options: ApiO
     if (sessionID !== undefined) {
         args.push("--param", `sessionID=${sessionID}`);
     }
-    const {stdout} = await promisify(childProcess.execFile)("sbx", args, {timeout, signal, killSignal: "SIGKILL"});
+    const {stdout} = await promisify(childProcess.execFile)(executable("sbx"), args, {timeout, signal, killSignal: "SIGKILL"});
     return JSON.parse(stdout);
 }
 

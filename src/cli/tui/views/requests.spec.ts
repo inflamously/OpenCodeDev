@@ -24,19 +24,19 @@ async function fixture(t: TestContext, entries: unknown[] = []) {
   return {dir, view, file, history};
 }
 
-const request = {agent: "build", action: "shell", resources: ["ls *.ts"], effect: "ask"};
+const request = {agent: "build", action: "shell", resources: ["ls example.ts"], effect: "ask"};
 
 it("reviews repeated requests once, saves only on demand and preserves unrelated rules", async (t) => {
   const {view, file, history} = await fixture(t, [request, request, null, {...request, resources: 5}]);
   const before = readFileSync(history, "utf8");
   assert.equal(view.status(), "1 recent");
-  assert.ok(view.render(90, 12).join("").includes("ls *.ts"));
+  assert.ok(view.render(90, 12).join("").includes("ls example.ts"));
   assert.ok(!existsSync(file));
   const existing = {action: "edit", resource: "*", effect: "deny"};
   writeFileSync(file, JSON.stringify([existing]));
   view.key("a");
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), [
-    existing, {action: "shell", resource: "ls *.ts", agent: "build", effect: "allow", exact: true},
+    existing, {action: "shell", resource: "ls example.ts", agent: "build", effect: "allow", exact: true},
   ]);
   assert.equal(readFileSync(history, "utf8"), before);
   assert.ok(view.render(90, 12).join("").includes("No recent"));
@@ -138,4 +138,42 @@ it("ignores native approvals and applies only current host rules on every check"
   assert.equal(check(), "deny");
   writeFileSync(file, JSON.stringify([{action: "shell", resource: "*", effect: "allow", exact: 1}]));
   assert.equal(check(), "deny");
+});
+
+it("never saves an ineffective shell expansion approval", async t => {
+  const {view, file} = await fixture(t, [{...request, resources: ["ls *.ts"]}]);
+  view.render(100, 8);
+  view.key("a");
+  assert.match(view.status(), /needs review/);
+  assert.ok(!existsSync(file));
+  view.key("d");
+  assert.equal(JSON.parse(readFileSync(file, "utf8"))[0].effect, "deny");
+});
+
+it("escapes untrusted display fields across Gate commands and both views, preserving saved text", async t => {
+  const raw = "test\x1b[2J\x7f\x9b\u202e\u200b\u2066";
+  const {dir, file, view} = await fixture(t, [
+    null, {time: "x", effect: 3}, {time: "x", action: "read", effect: "deny", resources: [null]},
+    {time: raw, action: raw, effect: "ask", agent: raw, resources: [raw], error: raw},
+  ]);
+  const check = (text: string) => {
+    assert.doesNotMatch(text, /\x1b\[2J|[\x7f\x9b\u202e\u200b\u2066]/);
+    assert.ok(text.includes("\\u202e"));
+  };
+  check(view.render(200, 8).join(""));
+  view.key("a");
+  assert.equal(JSON.parse(readFileSync(file, "utf8"))[0].resource, raw);
+  const {PermissionsView} = await import(pathToFileURL(join(dir, "src/cli/tui/views/permissions.ts")).href);
+  const permissions = new PermissionsView(() => {});
+  t.after(() => permissions.dispose());
+  check(permissions.render(200, 8).join(""));
+  const {gate} = await import(pathToFileURL(join(dir, "src/cli/gate/index.ts")).href);
+  const output: string[] = [];
+  t.mock.method(console, "log", (text: string) => output.push(text));
+  for (const args of [["log"], ["list"], ["test", raw, raw]]) {
+    assert.equal(gate(args), 0);
+    check(output.splice(0).join(""));
+  }
+  assert.equal(gate(["test", "shell", "ls *.ts"]), 0);
+  assert.match(output.join(""), /shell syntax needs review/);
 });

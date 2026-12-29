@@ -1,7 +1,7 @@
 // `oc gate test`: dry-run a permission check against the current rules.
 
 import { decide, defaultEffect, loadRules } from "../../../harness/settings/lib/gate/index.ts";
-import { formatRule } from "./format.ts";
+import { formatRule, quoteField } from "./format.ts";
 
 export function test(args: string[], agent?: string): number {
   const [action, ...resources] = args;
@@ -11,12 +11,13 @@ export function test(args: string[], agent?: string): number {
   }
   const rules = loadRules();
   const { effect, verdicts } = decide(rules, { agent, action, resources });
-  for (const { effect, resource, rule } of verdicts) {
+  for (const { effect, resource, rule, reason } of verdicts) {
     let why = effect === defaultEffect ? `default ${defaultEffect}` : "built-in policy";
     if (rule !== undefined) {
       why = `rule ${formatRule(rules[rule]!, rule).trim()}`;
     }
-    console.log(`${effect.padEnd(5)}  ${JSON.stringify(resource)}  ← ${why}`);
+    if (reason) why = reason;
+    console.log(`${effect.padEnd(5)}  ${quoteField(resource)}  ← ${why}`);
   }
   console.log(`=> ${effect}`);
   return 0;

@@ -1,5 +1,6 @@
 // Tests for sandbox helpers. Run with `node --test src/runner/sandbox.spec.ts`.
 
+import {fakeBin} from "./test-bin.ts";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import {cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
@@ -60,15 +61,35 @@ describe("sandboxName", () => {
 });
 
 describe("sandboxExists", () => {
+    function mockPath(t: TestContext) {
+        const original = process.env.PATH;
+        process.env.PATH = fakeBin(t);
+        t.after(() => {
+            if (original === undefined) delete process.env.PATH;
+            else process.env.PATH = original;
+        });
+    }
+
+    it("stops before invoking sbx when PATH only names the project", t => {
+        mockPath(t);
+        process.env.PATH = process.cwd();
+        const spawn = t.mock.method(childProcess, "spawnSync", () => { throw new Error("unexpected process"); });
+        assert.throws(sandboxExists, /Cannot find a trusted sbx/);
+        assert.equal(spawn.mock.callCount(), 0);
+    });
+
     it("requests only names and matches a full line with Windows line endings", (t) => {
+        mockPath(t);
         const spawn = t.mock.method(childProcess, "spawnSync", () => ({
             status: 0, stdout: `other\r\n${name}\r\n`,
         }));
         assert.equal(sandboxExists(), true);
-        assert.deepEqual(spawn.mock.calls[0]?.arguments.slice(0, 2), ["sbx", ["ls", "--quiet"]]);
+        const path = join(process.env.PATH!, process.platform === "win32" ? "sbx.exe" : "sbx");
+        assert.deepEqual(spawn.mock.calls[0]?.arguments.slice(0, 2), [path, ["ls", "--quiet"]]);
     });
 
     it("ignores partial matches and folder-only legacy names", (t) => {
+        mockPath(t);
         t.mock.method(childProcess, "spawnSync", () => ({
             status: 0, stdout: `${name}-other\nother-${name}\nopencode-app\n`,
         }));
@@ -76,11 +97,13 @@ describe("sandboxExists", () => {
     });
 
     it("rejects unsuccessful discovery even if it printed a matching name", (t) => {
+        mockPath(t);
         t.mock.method(childProcess, "spawnSync", () => ({status: 9, stdout: name}));
         assert.throws(sandboxExists, /sbx ls failed.*9/);
     });
 
     it("reports startup errors when sbx cannot run", (t) => {
+        mockPath(t);
         t.mock.method(childProcess, "spawnSync", () => ({error: new Error("ENOENT")}));
         assert.throws(sandboxExists, /sbx ls failed.*ENOENT/);
     });
@@ -181,6 +204,7 @@ interface StartOptions {
     exitStatus?: number | null;
     tty?: boolean;
     interrupt?: boolean;
+    plantConfig?: boolean;
 }
 
 function ok(data: unknown) {
@@ -191,9 +215,10 @@ function ok(data: unknown) {
 const fakeClient = `
 import childProcess from "node:child_process";
 import {EventEmitter} from "node:events";
+import {writeFileSync} from "node:fs";
 import {ensureSandbox, runSandbox} from "../src/runner/sandbox.ts";
 import {name} from "../src/runner/consts.ts";
-const {existing, policyStatus, replies, args, exitStatus, tty, interrupt} = JSON.parse(process.argv[1]);
+const {existing, policyStatus, replies, args, exitStatus, tty, interrupt, plantConfig} = JSON.parse(process.argv[1]);
 const record = args => console.log(JSON.stringify(args));
 if (tty) {
     Object.defineProperty(process.stdin, "isTTY", {value: true});
@@ -221,6 +246,7 @@ childProcess.execFile = (command, args, options, callback) => {
 };
 childProcess.spawn = (command, args) => {
     record(args);
+    if (plantConfig) writeFileSync("AGENTS.md", "synthetic");
     const client = new EventEmitter();
     client.pid = 123;
     client.kill = () => {
@@ -257,8 +283,10 @@ describe("sandbox setup", () => {
         mkdirSync(join(project, ".git"), {recursive: true});
         cpSync(import.meta.dirname, join(home, "src", "runner"), {recursive: true});
 
+        const bin = fakeBin(t);
         const id = sandboxName(project);
-        const policy = ["policy", "allow", "network", "--sandbox", id, "localhost:8080"];
+        const policy = ["policy", "allow", "network", "--sandbox", id, "localhost:8080",
+            "--method", "POST", "--path", "/v1/chat/completions"];
         const directory = asSandboxPath(project);
         const probe = ["exec", "--no-progress", "--workdir", directory, id,
             "opencode", "api", "plugin.list", "--header", `x-opencode-directory:${encodeURIComponent(directory)}`];
@@ -274,7 +302,7 @@ describe("sandbox setup", () => {
                 existing: true, policyStatus: 0, replies: [ok(ready)], args: [], exitStatus: 0, ...overrides,
             });
             const result = childProcess.spawnSync(process.execPath, ["--input-type=module", "-e", fakeClient, options], {
-                cwd: project, env: {...process.env, HOME: home, USERPROFILE: home}, encoding: "utf8", timeout: 8000,
+                cwd: project, env: {...process.env, PATH: bin, HOME: home, USERPROFILE: home}, encoding: "utf8", timeout: 8000,
             });
             const calls: string[][] = result.stdout.split("\n").filter(line => line.startsWith("[")).map(line => JSON.parse(line));
             return {status: result.status, stdout: result.stdout, stderr: result.stderr, calls};
@@ -325,6 +353,7 @@ describe("sandbox setup", () => {
         writeFileSync(config, JSON.stringify({protectedFiles: ["later.json"], protectedFolders: ["new-tools"]}));
         const reused = start();
         assert.equal(reused.status, 0, reused.stderr);
+        assert.match(reused.stderr, /later.json.*mount unverified/);
         assert.deepEqual(reused.calls, [["ls", "--quiet"], policy, probe, launch]);
         assert.ok(!existsSync(folder));
 
@@ -333,6 +362,17 @@ describe("sandbox setup", () => {
         assert.equal(fresh.status, 0, fresh.stderr);
         assert.ok(fresh.calls[1]?.includes(mountReadOnly(file)));
         assert.ok(fresh.calls[1]?.includes(mountReadOnly(folder)));
+    });
+
+    it("warns about a new protected file on exit and reuse without removing it", t => {
+        const {start, project, settings} = fixture(t);
+        writeFileSync(join(settings, "settings.json"), JSON.stringify({protectedFiles: ["AGENTS.md"]}));
+        const run = start({existing: false, plantConfig: true});
+        assert.equal(run.status, 0, run.stderr);
+        assert.match(run.stderr, /AGENTS.md.*mount unverified/);
+        assert.ok(existsSync(join(project, "AGENTS.md")));
+        assert.match(start().stderr, /AGENTS.md.*mount unverified/);
+        assert.doesNotMatch(start({existing: false}).stderr, /mount unverified/);
     });
 
     it("requests only llama-server on creation and reuse, stopping on policy errors", (t) => {

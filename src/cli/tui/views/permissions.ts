@@ -93,7 +93,7 @@ export class PermissionsView implements View {
       this.rules = loadRules();
       this.error = undefined;
     } catch (e) {
-      this.error = (e as Error).message;
+      this.error = escapeField((e as Error).message);
     }
     this.selected = Math.min(this.selected, Math.max(0, this.rules.length - 1));
   }

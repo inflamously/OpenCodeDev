@@ -30,6 +30,7 @@ interface Verdict {
   effect: Effect;
   /** Index of the user rule that decided this resource, if any. */
   rule?: number;
+  reason?: string;
 }
 
 /**
@@ -37,7 +38,11 @@ interface Verdict {
  * (including `/`), `?` is one character. A trailing ` *` also matches the bare command
  * (`git status *` matches `git status`).
  */
-function matches(pattern: string, value: string, exact = false): boolean {
+function matches(pattern: string, value: string, exact = false, ignoreCase = false): boolean {
+  if (ignoreCase) {
+    pattern = pattern.toLowerCase();
+    value = value.toLowerCase();
+  }
   if (exact) {
     return pattern === value;
   }
@@ -55,19 +60,33 @@ function matches(pattern: string, value: string, exact = false): boolean {
 const gateLog = /(?:^|[\\/\s"'=<>|;&(])gate\.log(?=$|[\s"'<>|;&):])/i;
 const showHistory = /(?:^|[\\/\s"'|;&(])oc(?:\.ts)?\s+gate\s+log(?=$|[\s"'<>|;&)])/i;
 
+// We see shell source before expansion. Only simple commands can be auto-approved.
+// A tilde inside a revision such as HEAD~1 is literal. Quoting also changes the parsed text.
+const shellSyntax = /[\x00-\x1f\x7f*?\[\]{}$\x60\\'"|&;()<>]|(?:^|[\s=:])~/;
+
+function reviewReason(action: string, resource: string): string | undefined {
+  if (action === "shell" && shellSyntax.test(resource)) return "shell syntax needs review";
+  // OpenCode 2.6.6 passes the search expression without the target paths.
+  if (action === "grep") return "grep does not report the files it searches";
+  return undefined;
+}
+
 function decideResource(rules: readonly Rule[], check: Check, resource: string): Verdict {
   if (gateLog.test(resource) || showHistory.test(resource)) {
     return { resource, effect: "deny" };
   }
-  const rule = rules.findLastIndex((r) =>
-    (r.agent === undefined || matches(r.agent, check.agent ?? "", r.exact)) &&
-    matches(r.action, check.action, r.exact) &&
-    matches(r.resource, resource, r.exact)
-  );
-  if (rule === -1) {
-    return { resource, effect: defaultEffect };
+  const rule = rules.findLastIndex((r) => {
+    const deny = r.effect === "deny";
+    return (r.agent === undefined || matches(r.agent, check.agent ?? "", r.exact, deny)) &&
+      matches(r.action, check.action, r.exact, deny) &&
+      matches(r.resource, resource, r.exact, deny);
+  });
+  const effect = rule === -1 ? defaultEffect : rules[rule]!.effect;
+  if (effect !== "deny") {
+    const reason = reviewReason(check.action.toLowerCase(), resource);
+    if (reason) return { resource, effect: "ask", reason };
   }
-  return { resource, effect: rules[rule]!.effect, rule };
+  return rule === -1 ? { resource, effect } : { resource, effect, rule };
 }
 
 function strongestEffect(verdicts: readonly Verdict[]): Effect {

@@ -83,5 +83,6 @@ describe("loadSettings", () => {
         const example = loadSettings(join(settings, "settings.example.json"));
         assert.ok(example.protectedFolders.includes(".vscode"));
         assert.ok(example.protectedFiles.includes("opencode.json"));
+        assert.ok(example.protectedFiles.includes("AGENTS.md"));
     });
 });

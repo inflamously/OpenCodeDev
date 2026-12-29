@@ -1,3 +1,4 @@
+import {fakeBin} from "../src/runner/test-bin.ts";
 import {strict as assert} from "node:assert";
 import {spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
@@ -59,6 +60,7 @@ const stub = `
 import cp from "node:child_process";
 import {EventEmitter} from "node:events";
 import {appendFileSync, existsSync, rmSync, writeFileSync} from "node:fs";
+import {basename} from "node:path";
 import {syncBuiltinESMExports} from "node:module";
 import net from "node:net";
 
@@ -69,7 +71,8 @@ net.connect = () => {
         socket.emit("error", {code: "ECONNREFUSED"}));
     return socket;
 };
-globalThis.fetch = async () => {
+globalThis.fetch = async (url, options) => {
+    if (url.endsWith("/props") && !options.headers) return {status: 401};
     // Hold model readiness until the first plugin request. This proves overlap without timing races.
     if (existsSync("hold-model") && !existsSync("probes")) return {ok: false};
     if (existsSync("disconnect-loading")) {
@@ -88,7 +91,7 @@ cp.spawnSync = (command, args) => {
     return {status: 0, stdout: ""};
 };
 cp.execFileSync = (command, args) => {
-    if (command !== "llama-server" || args.join() !== "--help") throw new Error("Unexpected host command");
+    if (basename(command, ".exe") !== "llama-server" || args.join() !== "--help") throw new Error("Unexpected host command");
     return existsSync("legacy") ? "--no-mmap" :
         "--no-warmup --load-mode MODE\\n- none: no special loading mode\\n--no-kv-offload";
 };
@@ -119,7 +122,7 @@ cp.execFile = (command, args, opts, callback) => {
 cp.spawn = (cmd, args) => {
     const child = new EventEmitter();
     child.pid = process.pid;
-    if (cmd === "llama-server") {
+    if (basename(cmd, ".exe") === "llama-server") {
         writeFileSync("resident", "owned");
         writeFileSync("server-args", JSON.stringify(args));
         appendFileSync("launches", JSON.stringify(args) + "\\n");
@@ -144,6 +147,7 @@ syncBuiltinESMExports();
 
 function fixture(t: TestContext, live = true, model = "fake") {
     const cwd = workspace(t);
+    const bin = fakeBin(t);
     const file = (name: string) => join(cwd, name);
     const files = ["benchmarks/startup.ts", "benchmarks/measure.ts"];
     if (live) {
@@ -161,6 +165,7 @@ function fixture(t: TestContext, live = true, model = "fake") {
         cpSync(join(import.meta.dirname, "..", path), file(path), {recursive: true});
     }
 
+    if (live) writeFileSync(file("harness/settings/llama-api-key"), "b".repeat(64), {mode: 0o600});
     // Run the copied CLI with a temporary home and synthetic model settings.
     function runCli(script: string, ...args: string[]) {
         return spawnSync(process.execPath, [script, ...args], {
@@ -169,6 +174,7 @@ function fixture(t: TestContext, live = true, model = "fake") {
             encoding: "utf8",
             env: {
                 ...process.env,
+                PATH: bin,
                 HOME: cwd,
                 USERPROFILE: cwd,
                 NODE_OPTIONS: live ? "--import=./stub.mjs" : "",
@@ -176,6 +182,8 @@ function fixture(t: TestContext, live = true, model = "fake") {
                 CUSTOM_OC_LLAMA_MODEL: model,
                 CUSTOM_OC_LLAMA_SOURCE: "auto",
                 LLAMA_ARG_HF_FILE: "",
+                LLAMA_API_KEY: "",
+                LLAMA_ARG_API_KEY_FILE: "",
                 CUSTOM_OC_LLAMA_FLAGS: "-np 1",
                 CUSTOM_OC_LLAMA_INPUT_CONTEXT: "65536",
                 CUSTOM_OC_LLAMA_OUTPUT_CONTEXT: "10",
@@ -278,6 +286,7 @@ it("starts one server, measures reuse and releases it", t => {
     assert.equal(pair.status, 0, pair.stderr + pair.error);
     const report = JSON.parse(pair.stdout);
     assert.equal(report.results[0].load.listenMs, 9604);
+    assert.ok(!(pair.stdout + pair.stderr).includes("b".repeat(64)));
     assert.equal(report.results[0].openCodeWarmup, null);
     assert.equal(report.firstTokenMs.started.count, 1);
     assert.equal(report.firstTokenMs.reused.count, 1);
@@ -461,3 +470,15 @@ for (const failure of ["fail", "fail-warm"]) {
         assert.ok(!existsSync(file("resident")));
     });
 }
+
+it("reports an authentication migration without overwriting an older personal config", t => {
+    const {file, launch} = fixture(t);
+    const path = file("harness/settings/opencode.config.jsonc");
+    const previous = '{"model":"llamacpp/local"}';
+    writeFileSync(path, previous);
+    const result = launch();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /providers.llamacpp.settings/);
+    assert.equal(readFileSync(path, "utf8"), previous);
+    assert.ok(!existsSync(file("launches")));
+});

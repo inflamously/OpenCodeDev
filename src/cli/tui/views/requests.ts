@@ -2,6 +2,7 @@
 import {
   decide, gatesFile, loadRules, type LogEntry, logFile, readLog, type Rule, saveRules,
 } from "../../../../harness/settings/lib/gate/index.ts";
+import { escapeField, quoteField } from "../../gate/format.ts";
 import { keys } from "../keys.ts";
 import { dim, fit, inverse, red } from "../screen.ts";
 import { type Redraw, type View, watchFiles } from "../view.ts";
@@ -10,8 +11,8 @@ type Request = Pick<Rule, "action" | "resource" | "agent">;
 
 // Escape control characters before displaying sandbox-provided text on the host.
 function describeRequest(row: Request): string {
-  const agent = row.agent === undefined ? "all agents" : JSON.stringify(row.agent);
-  return [agent.padEnd(12), JSON.stringify(row.action).padEnd(12), JSON.stringify(row.resource)].join(" ");
+  const agent = row.agent === undefined ? "all agents" : quoteField(row.agent);
+  return [agent.padEnd(12), quoteField(row.action).padEnd(12), quoteField(row.resource)].join(" ");
 }
 
 /** Only wrap the selected request. Bound the work even for very long log entries. */
@@ -88,7 +89,7 @@ export class RequestsView implements View {
       this.selected = index >= 0 ? index : Math.max(0, Math.min(this.selected, this.rows.length - 1));
     } catch (error) {
       this.rows = [];
-      this.error = String(error);
+      this.error = escapeField(String(error));
     }
   }
 
@@ -121,7 +122,13 @@ export class RequestsView implements View {
     }
     try {
       const rules = loadRules();
-      if (stillAsks(rules, row)) {
+      const decision = decide(rules, { ...row, resources: [row.resource] });
+      const reason = decision.verdicts[0]?.reason;
+      if (effect === "allow" && reason) {
+        this.notice = "Cannot save allow: " + reason;
+        return;
+      }
+      if (decision.effect === "ask") {
         saveRules([...rules, { ...row, exact: true, effect }]);
         this.notice = `Saved ${effect} for future checks`;
       } else {
@@ -129,7 +136,7 @@ export class RequestsView implements View {
       }
       this.reload();
     } catch (error) {
-      this.notice = red(String(error));
+      this.notice = red(escapeField(String(error)));
     }
   }
 

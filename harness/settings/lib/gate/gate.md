@@ -58,7 +58,8 @@ action and resource. It hides resources already allowed or denied by gate rules.
 The log records checks, including preflight checks, so a row may appear even
 when OpenCode never displayed a prompt. It does not record your answer.
 
-Review the full request before saving. The log is writable by sandbox code.
+Review the full request before saving. Terminal controls and invisible formatting
+appear as escape sequences. Saving preserves the original resource text. The log is writable by sandbox code.
 Saving appends an exact rule to `harness/settings/gates.json` on the host. It
 applies across **all projects** using this harness and to the named agent, or
 all agents if none was recorded. Changing models leaves the rule in place.
@@ -76,9 +77,18 @@ With a missing file or [empty list](../../gates.example.json), other checks ask.
 
 - Each rule has an `action`, a `resource`, an `effect` (`allow`, `deny` or `ask`)
   and an optional `agent`. The last matching rule wins per resource.
+  Denies ignore case to cover Windows-backed mounts. Allows and asks remain
+  case-sensitive. Put sensitive denies after broad allows.
 - Patterns match the whole value. `*` matches any text, `?` one character and a
   trailing ` *` makes arguments optional. Rules saved from Requests use
   `"exact": true` so wildcard characters stay literal.
+- Gate asks before allowing shell commands with expansion, quoting, redirection,
+  command separators or control characters. Even an exact allow cannot skip
+  this check. Plain arguments like `git diff HEAD~1` still follow the rules.
+- Gate also asks for `grep`. OpenCode 2.6.6 passes the expression without the
+  searched paths, so Gate cannot apply file restrictions to the actual targets.
+  Explicit denials still block these requests. The Requests tab refuses to save
+  an allow that could never take effect.
 - A denial blocks the entire request. Otherwise, any `ask` requests confirmation.
   A malformed rules file blocks requests. Headless runs cannot answer prompts.
 
@@ -99,7 +109,7 @@ tools that load it automatically. Git cannot recover every uncommitted edit.
   sandbox after changing mounts.
 - Keep the harness outside the writable project. Treat shared artifacts and logs
   as editable by sandbox processes.
-- The runner requests only llama-server access automatically. Manage other grants
+- The runner requests the local chat completion endpoint automatically. The rule persists. Manage other grants
   directly in `sbx`. Existing and global policies still apply.
 
 The [runner tests](../../../../src/runner/sandbox.spec.ts) check setup and reuse.

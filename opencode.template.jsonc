@@ -6,6 +6,7 @@
       "name": "llama.cpp",
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": {
+        "apiKey": "{file:/home/agent/custom-oc/llama-api-key}",
         "baseURL": "http://host.docker.internal:8080/v1"
       },
       "models": {

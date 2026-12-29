@@ -6,13 +6,21 @@ Notes for coding agents working on this repo. `README.md` is the user's own docu
 
 Never read, search, copy or display the real `gate.log`. It can contain sensitive commands and paths from other projects. Exclude it from recursive searches and avoid `oc gate log` and `oc tui`, which load history. Use synthetic entries in a temporary directory for tests.
 
+## Host security
+
+Read [SECURITY-MIGRATION.md](SECURITY-MIGRATION.md) before upgrading an existing installation. Keep the launcher and its settings outside writable project mounts. A sandbox running in this repository can change the host launcher itself.
+
+Use [executable.ts](src/runner/executable.ts) for host programs. Only canonical absolute executables from trusted PATH directories outside the project and shared artifacts are eligible. On Windows the resolver requires a drive-qualified PATH directory and an `.exe`. Keep commands run inside the sandbox separate from host executable resolution.
+
+The regression suite uses disposable fixtures. Run `node --test "src/**/*.spec.ts" "benchmarks/*.spec.ts" "harness/settings/lib/gate/*.spec.ts"` to include launcher, benchmark, Gate and TUI tests.
+
 ## What `oc` does
 
 `oc.ts` runs with Node 22.18+ (native TypeScript, no build step) and is installed with `npm link`. On each run it:
 
 1. Loads `.env` from the repo root.
 2. Creates the config if missing (see below).
-3. Reuses a healthy `llama-server` on `127.0.0.1:8080` or starts one if the port is free. The per-user startup lock `~/.oc-llama-8080.lock` prevents concurrent launches from loading multiple models before the port opens. It tracks the launcher PID, then the server PID, until `/health` succeeds. A later launch can reclaim a dead process's lock. While waiting, `oc` prints new lines from `llama-server.log` in the repo root (git-ignored) and exits if the server dies.
+3. Reuses a healthy, authenticated `llama-server` on `127.0.0.1:8080` or starts one if the port is free. The per-user startup lock `~/.oc-llama-8080.lock` prevents concurrent launches from loading multiple models before the port opens. It tracks the launcher PID, then the server PID, until `/health` succeeds. A later launch can reclaim a dead process's lock. While waiting, `oc` prints new lines from `llama-server.log` in the repo root (git-ignored) and exits if the server dies.
 4. Creates sandbox `oc-<folder>-<path-hash>` if missing and requests access to llama-server on each launch (see Network).
 5. Checks the workspace's OpenCode service for the active Gate server plugin. An unsuccessful check exits with status 1 before launching a session.
 6. Runs `sbx run --name oc-<folder>-<path-hash>`, forwarding extra args and monitoring Gate until the client exits.
@@ -20,6 +28,8 @@ Never read, search, copy or display the real `gate.log`. It can contain sensitiv
 `oc -p "<prompt>" [opencode run flags...]` does the same, but runs `sbx run --name oc-<folder>-<path-hash> -- run <prompt> ...` (`promptArgs()` in `src/runner/sandbox.ts`): `sbx` passes everything after `--` to the agent, and `opencode run` answers without the TUI. Hand-off flow: Claude Code writes a plan to `harness/artifacts/plans/<name>.md`, then `oc -p "Follow the plan in /home/agent/artifacts/plans/<name>.md"`. For this handoff, configure the necessary plan directory and read permissions. Headless runs cannot answer `ask`, so automated rules should only allow or deny.
 
 Use `oc --vision` or `oc --vision -p "Describe this screenshot" -f screenshot.png` with a file in the project. Both modes use the configured `llamacpp/local` profile and server alias `local`. OpenCode always advertises image input. Plain `oc` disables the projector with `--no-mmproj`. Vision removes that flag for this launch so `-hf` can fetch the matching projector for the same model. Vision requires `/props` to report `modalities.vision: true`. Close the session that owns port 8080 before switching modes. The launcher leaves other processes alone.
+
+[llama-auth.ts](src/runner/llama-auth.ts) creates a private random `harness/settings/llama-api-key` under the startup lock. It passes only the path via `--api-key-file`. Health is public. Both new and reused servers must reject anonymous `/props` and accept the local key before launch. OpenCode reads the same file via the read-only settings mount. Keep key contents out of logs, prompts, argv and reports. All sandboxes with that mount can read this key.
 
 ### Model lifetime
 
@@ -113,9 +123,11 @@ The `.git` mount sits on top of the read/write workspace (`gitMountArgs()` in `s
 
 The paths in `settings.example.json` cover files and folders that Claude Code, IDEs, Git hooks and OpenCode load on the host. At `sbx create`, `hostPathMountArgs()` in `src/runner/sandbox.ts` mounts only existing configured paths read-only. Missing paths stay absent and can be created later in the writable workspace. Nested `.git` folders are not mounted. Single-file mounts go stale when a host editor replaces the file (see Config), so the agent may see an older `CLAUDE.md` until the sandbox is recreated.
 
+At creation the launcher stores requested read-only mounts in `~/.<sandbox-name>.mounts.json`. Before and after the client runs, it warns about existing configured paths, `AGENTS.md` and `.git` without a recorded mount. An older sandbox may have no record. These warnings do not enforce permissions or verify the daemon's current mounts. Never delete a newly appeared file automatically.
+
 ## Network
 
-Before each `sbx run`, `ensureSandbox()` requests access to `localhost:8080` (`llamaHost` in `src/runner/consts.ts`) for that sandbox only. If the policy command fails, `oc` stops. The next launch requests the same rule again.
+Before each `sbx run`, `allowModelAccess()` requests only HTTP `POST /v1/chat/completions` on `localhost:8080` for that sandbox. The rule persists. Earlier grants to the whole port can still apply. If the policy command fails, `oc` stops. The next launch requests the same rule again.
 
 Manage all other network permissions directly in `sbx`, including package registries such as PyPI and npm. Existing grants remain in effect until removed in `sbx`. Global, kit and organization policies also affect access.
 
@@ -171,8 +183,8 @@ OpenCode owns the live permission prompt. The host manages one personal rule fil
 - During a run, `monitorGate` checks again one second after each response. A failed check, empty inventory or three-second timeout ends the client with an error. Because the service can outlive a client, `interruptWorkspace` also requests interruption of all active sessions in the checked directory. It reports failures if the service cannot confirm the interruption. Polling leaves a window for unchecked calls. Direct OpenCode launches skip monitoring.
 - The plugin replaces incoming allows and asks with the gate decision. Unmatched requests always ask, including with older configs and saved project approvals. Invalid rules deny.
 - The [gate library](harness/settings/lib/gate/) is shared by the plugin, CLI and TUI. Keep it dependency-free and use erasable TypeScript.
-- The plugin reads `harness/settings/gates.json` on every check. A missing file means no rules. Each entry has `action`, `resource`, `effect` and optional `agent` and `exact` fields. The last matching rule wins per resource. Across resources, deny takes priority over ask, then allow.
-- The CLI and TUI use the same default of `ask`. The [gate guide](harness/settings/lib/gate/gate.md) explains patterns and saved rules.
+- The plugin reads `harness/settings/gates.json` on every check. A missing file means no rules. Each entry has `action`, `resource`, `effect` and optional `agent` and `exact` fields. The last matching rule wins per resource. Deny rules ignore case. Gate requires review for grep and shell syntax even on an allow. Across resources, deny takes priority over ask, then allow.
+- The CLI and TUI escape terminal controls and invisible formatting before displaying untrusted text. Saved rules keep the original text. The CLI and TUI use the same default of `ask`. The [gate guide](harness/settings/lib/gate/gate.md) explains patterns and saved rules.
 - The plugin logs checks to `harness/artifacts/gate.log` (`/home/agent/artifacts/gate.log` in the sandbox). Gate denies explicit requests for this history before evaluating user rules. Approved code can still access shared files. Never use a log entry alone as approval.
 
 ## TUI

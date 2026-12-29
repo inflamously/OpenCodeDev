@@ -2,6 +2,13 @@
 
 ## Review before running
 
+Apply [the authentication migration](../SECURITY-MIGRATION.md) first. Live runs
+use the same protected llama-server as `oc`. They may create the private key
+file on first launch. Reuse requires an authenticated `/props` response.
+Keep host tools in absolute PATH directories outside the benchmark workspace.
+The NVIDIA sampler skips GPU measurements if no trusted executable exists.
+
+
 1. [startup.ts](startup.ts) reads the repo's `.env`, selects history or live mode,
    and prints JSON. The PowerShell command below redirects that output to a file.
 2. [measure.ts](measure.ts) reads `llama-server.log` and calculates timings.

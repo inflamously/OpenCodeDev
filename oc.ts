@@ -43,7 +43,7 @@ export async function main(args: string[], modelTimeoutMs?: number, revision?: s
         ensureSandbox(settings);
     }
     performance.mark("oc:sandbox-ready");
-    return runSandbox(runArgs);
+    return runSandbox(runArgs, settings);
 }
 
 if (import.meta.main) {

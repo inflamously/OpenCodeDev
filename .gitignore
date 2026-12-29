@@ -16,6 +16,7 @@ harness/settings/gates.json
 *.opencode.template.jsonc
 llama-server.log
 .bubble-tracks
-settings.json
-gate.log
-baseline.json
+/harness/settings/settings.json
+/harness/artifacts/gate.log
+/benchmarks/baseline.json
+/harness/settings/llama-api-key
