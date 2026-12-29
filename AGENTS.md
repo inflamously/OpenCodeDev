@@ -19,7 +19,7 @@ Never read, search, copy or display the real `gate.log`. It can contain sensitiv
 
 `oc -p "<prompt>" [opencode run flags...]` does the same, but runs `sbx run --name oc-<folder>-<path-hash> -- run <prompt> ...` (`promptArgs()` in `src/runner/sandbox.ts`): `sbx` passes everything after `--` to the agent, and `opencode run` answers without the TUI. Hand-off flow: Claude Code writes a plan to `harness/artifacts/plans/<name>.md`, then `oc -p "Follow the plan in /home/agent/artifacts/plans/<name>.md"`. For this handoff, configure the necessary plan directory and read permissions. Headless runs cannot answer `ask`, so automated rules should only allow or deny.
 
-Use `oc --vision` or `oc --vision -p "Describe this screenshot" -f screenshot.png` with a file in the project. The leading flag selects `llamacpp/local-vision` in the same sandbox. Plain `oc` uses `local` with `--no-mmproj`. Vision removes that flag for this launch so `-hf` can fetch the matching projector for the same model. Vision requires `/props` to report `modalities.vision: true`. Close the session that owns port 8080 before switching modes. The launcher leaves other processes alone.
+Use `oc --vision` or `oc --vision -p "Describe this screenshot" -f screenshot.png` with a file in the project. Both modes use the configured `llamacpp/local` profile and server alias `local`. OpenCode always advertises image input. Plain `oc` disables the projector with `--no-mmproj`. Vision removes that flag for this launch so `-hf` can fetch the matching projector for the same model. Vision requires `/props` to report `modalities.vision: true`. Close the session that owns port 8080 before switching modes. The launcher leaves other processes alone.
 
 Subcommands skip all of the above:
 
@@ -144,7 +144,7 @@ cp -n harness/settings/settings.example.json harness/settings/settings.json
 
 - `opencode.template.jsonc` (tracked) is the template. `__CUSTOM_OC_INPUT_CTX__` / `__CUSTOM_OC_OUTPUT_CTX__` are replaced with `CUSTOM_OC_LLAMA_INPUT_CONTEXT` / `CUSTOM_OC_LLAMA_OUTPUT_CONTEXT` from `.env`. Placeholder and key names live in `templateKeys` / `envKeys` in `src/runner/consts.ts`.
 - `src/runner/config.ts` → `ensureConfig()` creates `harness/settings/opencode.config.jsonc` from the template **only if it does not exist**. It is the user's customizable config: git-ignored and never overwritten. Deleting it regenerates it.
-- For an older personal config, duplicate `providers.llamacpp.models.local` as `local-vision`, change its name to `local-vision` and set its `capabilities.input` to `["text", "image"]`. Keep the original text profile as the default.
+- For an older personal config, set `providers.llamacpp.models.local.capabilities.input` to `["text", "image"]`. Keep `llamacpp/local` as the default. The OpenCode CLI in the sandbox rejects a top-level `--model` argument.
 - `OPENCODE_CONFIG=/home/agent/custom-oc/opencode.config.jsonc`. Do not mount the config as a single file: single-file bind mounts go stale when an editor replaces the file (new inode). Keep it inside the folder-mounted `harness/settings`.
 - Sandbox mounts and env are fixed at `sbx create`. Recreate the affected sandbox to apply changes.
 

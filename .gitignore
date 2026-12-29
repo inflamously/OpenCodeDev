@@ -17,3 +17,5 @@ harness/settings/gates.json
 llama-server.log
 .bubble-tracks
 settings.json
+gate.log
+baseline.json

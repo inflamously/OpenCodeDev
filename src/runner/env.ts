@@ -2,13 +2,22 @@
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { root } from "./consts.ts";
+import { envKeys, root } from "./consts.ts";
 
 const envFile = join(root, ".env");
 
 /** Load the repo's .env into process.env if it exists. */
 export function loadEnv(): void {
   if (existsSync(envFile)) process.loadEnvFile(envFile); // built-in .env parser (Node >= 20.12)
+}
+
+/** The launcher and the benchmark fingerprint use the same effective flags. */
+export function llamaFlags(): string {
+  const flags = process.env[envKeys.flags] ?? "";
+  if (process.env[envKeys.source] === "offline" && !flags.split(/\s+/).includes("--offline")) {
+    return (flags + " --offline").trim();
+  }
+  return flags;
 }
 
 /** Return a required env var or exit with an error. */

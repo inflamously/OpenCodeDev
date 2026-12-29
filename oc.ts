@@ -10,7 +10,7 @@ import {loadEnv} from "./src/runner/env.ts";
 import {ensureModelService} from "./src/runner/llama.ts";
 import {ensureSandbox, launchArgs, runSandbox} from "./src/runner/sandbox.ts";
 
-async function main(args: string[]): Promise<number> {
+export async function main(args: string[], modelTimeoutMs?: number, revision?: string): Promise<number> {
     if (args[0] === "gate") {
         return gate(args.slice(1));
     }
@@ -22,14 +22,18 @@ async function main(args: string[]): Promise<number> {
     loadEnv();
 
     ensureConfig(vision);
-    await ensureModelService(vision);
+    await ensureModelService(vision, modelTimeoutMs, revision);
+    performance.mark("oc:model-ready");
     ensureSandbox();
+    performance.mark("oc:sandbox-ready");
     return runSandbox(runArgs);
 }
 
-try {
-    process.exit(await main(process.argv.slice(2)));
-} catch (error) {
-    console.error(String(error));
-    process.exitCode = 1;
+if (import.meta.main) {
+    try {
+        process.exit(await main(process.argv.slice(2)));
+    } catch (error) {
+        console.error(String(error));
+        process.exitCode = 1;
+    }
 }
