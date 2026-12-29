@@ -66,8 +66,9 @@ it("uses the first nonempty part start, rejecting clock skew, errors and tools",
         part("reasoning", 300),
         part("text", 500),
         part("text", 600),
-    ])
+    ]) {
         times.observe(line);
+    }
     assert.deepEqual(times.elapsed(100, 100, 950), {firstTokenMs: 200, firstTextMs: 400});
     assert.throws(() => times.elapsed(100, 250, 950), /clock/);
     for (const type of ["tool_use", "error"]) {

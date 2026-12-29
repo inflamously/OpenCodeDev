@@ -64,8 +64,7 @@ function wildcard(pattern: string, value: string): boolean {
  */
 function matches(pattern: string, value: string, exact = false, ignoreCase = false): boolean {
     if (ignoreCase) {
-        pattern = pattern.toLowerCase();
-        value = value.toLowerCase();
+        return matches(pattern.toLowerCase(), value.toLowerCase(), exact);
     }
     if (exact) {
         return pattern === value;

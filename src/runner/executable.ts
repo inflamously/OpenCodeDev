@@ -49,7 +49,8 @@ export function trustedCwd(file: string): string {
 
 export function executable(program: Program): string {
     const file = findExecutable(program);
-    if (!file)
+    if (!file) {
         throw new Error(`Cannot find a trusted ${program}. Install it on an absolute PATH outside the workspace.`);
+    }
     return file;
 }

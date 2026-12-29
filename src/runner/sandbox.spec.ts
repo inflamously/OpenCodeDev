@@ -204,12 +204,13 @@ describe("hostPathMountArgs", () => {
         writeFileSync(join(outside, "config"), "");
         symlinkSync(outside, join(dir, "tools"), "junction");
 
-        for (const paths of [
+        for (const config of [
             {protectedFolders: ["tools"], protectedFiles: []},
             {protectedFolders: ["tools/hooks"], protectedFiles: []},
             {protectedFolders: [], protectedFiles: ["tools/config"]},
-        ])
-            assert.throws(() => hostPathMountArgs(dir, paths), /tools/);
+        ]) {
+            assert.throws(() => hostPathMountArgs(dir, config), /tools/);
+        }
         assert.equal(existsSync(join(outside, "hooks")), false);
     });
 });

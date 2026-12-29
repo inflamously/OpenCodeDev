@@ -1,8 +1,70 @@
 {
     "$schema": "./node_modules/oxlint/configuration_schema.json",
+    "plugins": ["typescript", "unicorn", "oxc", "import"],
     "categories": {"correctness": "error"},
     "rules": {
         // Terminal escapes and hostile input are matched on purpose.
-        "no-control-regex": "off"
-    }
+        "no-control-regex": "off",
+
+        // Size: warnings mark code worth splitting. `npm run lint` fails when their number grows.
+        "complexity": ["warn", {"max": 15}],
+        "max-lines-per-function": ["warn", {"max": 50, "skipBlankLines": true, "skipComments": true}],
+        "max-lines": ["warn", {"max": 300, "skipBlankLines": true, "skipComments": true}],
+        "max-params": ["warn", {"max": 4}],
+        "max-depth": ["error", {"max": 3}],
+
+        // Reading flow
+        "curly": ["error", "multi-line"],
+        "eqeqeq": "error",
+        "no-else-return": "error",
+        "no-lonely-if": "error",
+        "no-nested-ternary": "error",
+        "no-param-reassign": "error",
+        "no-shadow": "error",
+        "no-unneeded-ternary": "error",
+        "no-useless-return": "error",
+        "no-var": "error",
+        "object-shorthand": "error",
+        "prefer-const": "error",
+
+        // Modules and types
+        "import/first": "error",
+        "import/no-cycle": "error",
+        "import/no-duplicates": "error",
+        "typescript/consistent-type-imports": "error",
+        "typescript/no-explicit-any": "error",
+        "unicorn/prefer-node-protocol": "error"
+    },
+    "overrides": [
+        {
+            "files": ["src/runner/**/*.ts"],
+            "rules": {
+                "no-restricted-imports": [
+                    "error",
+                    {"patterns": [{"group": ["**/cli/**"], "message": "The runner must not depend on the CLI."}]}
+                ]
+            }
+        },
+        {
+            "files": ["harness/settings/**/*.ts"],
+            "rules": {
+                "no-restricted-imports": [
+                    "error",
+                    {
+                        "patterns": [
+                            {
+                                "group": ["**/src/**", "**/benchmarks/**"],
+                                "message": "The sandbox mounts only harness/settings. Imports from elsewhere fail there."
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            // One describe block or fixture can cover a whole feature.
+            "files": ["**/*.spec.ts"],
+            "rules": {"max-lines": "off", "max-lines-per-function": "off"}
+        }
+    ]
 }

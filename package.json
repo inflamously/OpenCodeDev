@@ -10,7 +10,7 @@
   },
   "scripts": {
     "test": "node --test \"harness/settings/lib/gate/*.spec.ts\"",
-    "lint": "oxlint --deny-warnings",
+    "lint": "oxlint --max-warnings 13",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

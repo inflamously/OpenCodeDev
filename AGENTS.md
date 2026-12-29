@@ -14,7 +14,7 @@ Use [executable.ts](src/runner/executable.ts) for host programs. Only canonical 
 
 The regression suite uses disposable fixtures. Run `node --test "src/**/*.spec.ts" "benchmarks/*.spec.ts" "harness/settings/lib/gate/*.spec.ts"` to include launcher, benchmark, Gate and TUI tests.
 
-Run `npm run lint` and `npm run format:check` before finishing a change. `npm run format` fixes formatting. The linter is oxlint because typescript-eslint does not support TypeScript 7. Keep `opencode.template.jsonc` out of the formatter: `ensureConfig()` compares its hash.
+Run `npm run lint` and `npm run format:check` before finishing a change. `npm run format` fixes formatting. The linter is oxlint because typescript-eslint does not support TypeScript 7. Its size and complexity warnings mark code worth splitting. `--max-warnings` in `package.json` holds the current count: lower it after a cleanup and never raise it to get a change through. Keep `opencode.template.jsonc` out of the formatter: `ensureConfig()` compares its hash.
 
 ## What `oc` does
 
