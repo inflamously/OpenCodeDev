@@ -33,6 +33,7 @@ export const sandboxVenv = "/home/agent/venv";
 export const envKeys = {
   model: "CUSTOM_OC_LLAMA_MODEL",
   source: "CUSTOM_OC_LLAMA_SOURCE",
+  textLoadMode: "CUSTOM_OC_LLAMA_TEXT_LOAD_MODE",
   inputContext: "CUSTOM_OC_LLAMA_INPUT_CONTEXT",
   outputContext: "CUSTOM_OC_LLAMA_OUTPUT_CONTEXT",
   flags: "CUSTOM_OC_LLAMA_FLAGS",

@@ -35,7 +35,7 @@ export async function ensureModelService(vision = false, modelTimeoutMs?: number
 }
 
 /** Only a refused connection means the port is free. */
-async function existingServerReady(vision: boolean): Promise<boolean> {
+export async function existingServerReady(vision: boolean): Promise<boolean> {
     const socket = connect({port, host});
     try {
         await once(socket, "connect");
@@ -99,7 +99,7 @@ function llamaArgs(vision: boolean, revision?: string) {
         throw new Error(`${envKeys.source} must be auto, hf or offline.`);
     }
 
-    const flags = (llamaFlags().match(/\S+/g) ?? []).filter(flag => flag !== "--no-mmproj");
+    const flags = (llamaFlags(vision).match(/\S+/g) ?? []).filter(flag => flag !== "--no-mmproj");
     if (!vision) flags.push("--no-mmproj");
 
     // Let llama.cpp select the matching projector and honor explicit HF file overrides.

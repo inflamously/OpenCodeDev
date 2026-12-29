@@ -49,7 +49,7 @@ function fixture(t: TestContext) {
     cpSync(import.meta.dirname, join(cwd, "src/runner"), {recursive: true});
     const env = {...process.env, HOME: cwd, USERPROFILE: cwd, HF_HUB_CACHE: join(cwd, "model cache"),
         CUSTOM_OC_LLAMA_SOURCE: "auto", LLAMA_ARG_HF_FILE: "", CUSTOM_OC_LLAMA_MODEL: "fake", CUSTOM_OC_LLAMA_INPUT_CONTEXT: "1",
-        CUSTOM_OC_LLAMA_FLAGS: "-np 1 --no-mmproj --jinja"};
+        CUSTOM_OC_LLAMA_TEXT_LOAD_MODE: "", CUSTOM_OC_LLAMA_FLAGS: "-np 1 --no-mmproj --jinja"};
     const args = ["--input-type=module", "-e", launcher];
     const start = () => spawnSync(process.execPath, args, {cwd, env, encoding: "utf8", timeout: 5000});
     const file = (name: string) => join(cwd, name);
@@ -130,6 +130,25 @@ it("checks for reuse before cache resolution and rejects a misspelled source", t
     env.CUSTOM_OC_LLAMA_SOURCE = "ofline";
     assert.match(start().stderr, /CUSTOM_OC_LLAMA_SOURCE/);
     assert.ok(!existsSync(file("starts")));
+});
+
+it("applies the text load mode once and respects explicit flags and vision", t => {
+    const {env, file, model, launch, start} = modelFixture(t);
+    writeFileSync(model, "GGUF");
+    env.CUSTOM_OC_LLAMA_TEXT_LOAD_MODE = "none";
+    assert.deepEqual(launch().slice(-3), ["--load-mode", "none", "--no-mmproj"]);
+    for (const flags of ["--load-mode mmap", "-lm auto", "--load-mode=auto", "--no-mmap"]) {
+        env.CUSTOM_OC_LLAMA_FLAGS = flags;
+        assert.ok(!launch().includes("none"));
+    }
+    env.CUSTOM_OC_LLAMA_FLAGS = "-np 1";
+    env.CUSTOM_OC_LLAMA_TEXT_LOAD_MODE = "none --port 8081";
+    assert.match(start().stderr, /single load mode/);
+    assert.ok(!existsSync(file("args")));
+    env.CUSTOM_OC_LLAMA_TEXT_LOAD_MODE = "none";
+    writeFileSync(file("vision"), "");
+    writeFileSync(file("projector"), "");
+    assert.ok(!launch().includes("--load-mode"));
 });
 
 it("uses the same model with a projector only on vision launches", (t) => {
