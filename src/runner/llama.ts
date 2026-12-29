@@ -6,6 +6,7 @@ import {closeSync, fstatSync, openSync, readSync} from "node:fs";
 import {connect} from "node:net";
 import {basename, join} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
+import {parseArgs} from "node:util";
 import {envKeys, port, root} from "./consts.ts";
 import {env_flag, llamaFlags} from "./env.ts";
 import {cachedModel} from "./llama-cache.ts";
@@ -14,23 +15,82 @@ import {claimStartup} from "./llama-lock.ts";
 const host = "127.0.0.1";
 const logPath = join(root, "llama-server.log");
 
-/** llama-server can spend minutes loading before it starts listening. Serialize that entire window. */
+interface StartupOptions {
+    modelTimeoutMs?: number | undefined;
+    revision?: string | undefined;
+    whileLoading?: ((signal: AbortSignal) => Promise<void>) | undefined;
+    warm?: {idleSeconds: string | undefined};
+}
+
 export async function ensureModelService(
     vision = false, modelTimeoutMs?: number, revision?: string, whileLoading?: (signal: AbortSignal) => Promise<void>,
 ): Promise<"started" | "reused"> {
-    if (await existingServerReady(vision)) {
-        return "reused";
+    const child = await startIfNeeded(vision, {modelTimeoutMs, revision, whileLoading});
+    return child ? "started" : "reused";
+}
+
+/** Keep ownership in this terminal. Other oc processes still run the normal sandbox and Gate checks. */
+export async function warmModel(args: string[]): Promise<number> {
+    const {values} = parseArgs({args, options: {
+        vision: {type: "boolean", default: false},
+        "idle-seconds": {type: "string"},
+        help: {type: "boolean", short: "h"},
+    }});
+    if (values.help) {
+        console.log("Usage: oc warm [--vision] [--idle-seconds N]");
+        console.log("Keep this terminal open and run oc in another. Ctrl+C stops the server.");
+        console.log("Optional idle sleep unloads the model but keeps the port. The next request reloads it.");
+        return 0;
     }
+    const idleSeconds = values["idle-seconds"];
+    // llama.cpp converts seconds to signed 32-bit milliseconds.
+    if (idleSeconds !== undefined && (!/^[1-9]\d*$/.test(idleSeconds) || Number(idleSeconds) > 2147483)) {
+        throw new Error("--idle-seconds must be a whole number from 1 to 2147483.");
+    }
+    const child = await startIfNeeded(values.vision, {warm: {idleSeconds}});
+    if (!child) {
+        console.log(`Port ${port} already has a healthy server. Its owner still controls its lifetime and idle settings.`);
+        return 0;
+    }
+
+    console.log(`Model ready. Run oc${values.vision ? " --vision" : ""} in another terminal. Ctrl+C here stops the server.`);
+    if (idleSeconds) console.log(`llama-server will sleep after ${idleSeconds} idle seconds and reload on demand.`);
+    return waitForShutdown(child);
+}
+
+async function waitForShutdown(child: ChildProcess): Promise<number> {
+    // Ctrl+C can reach both processes. Give llama-server time to handle it before forwarding a signal.
+    let shutdown: NodeJS.Timeout | undefined;
+    const stop = () => {
+        shutdown ??= setTimeout(() => child.kill(), 500);
+    };
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+    process.once("SIGHUP", stop);
+    try {
+        child.ref();
+        const [code, signal] = await once(child, "exit");
+        if (shutdown) return 0;
+        throw new Error(`llama-server exited (${code ?? signal}). See ${logPath}`);
+    } finally {
+        clearTimeout(shutdown);
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
+        process.off("SIGHUP", stop);
+    }
+}
+
+/** Hold the startup lock until ready. Only return a handle for a server we started. */
+async function startIfNeeded(vision: boolean, options: StartupOptions): Promise<ChildProcess | undefined> {
+    if (await existingServerReady(vision)) return;
     const lock = claimStartup();
     try {
         // Another launch may have finished between the first probe and acquiring the lock.
-        if (await existingServerReady(vision)) {
-            return "reused";
-        }
-        const child = await startLlama(vision, revision);
+        if (await existingServerReady(vision)) return;
+        const child = await startLlama(vision, options);
         lock.track(child.pid!);
-        await finishStartup(child, vision, modelTimeoutMs, whileLoading);
-        return "started";
+        await finishStartup(child, vision, options.modelTimeoutMs, options.whileLoading);
+        return child;
     } finally {
         lock.release();
     }
@@ -150,9 +210,15 @@ function llamaArgs(vision: boolean, revision?: string) {
     return {args, cached};
 }
 
-/** Spawn llama-server detached, appending its output to the log; oc stops it on exit. */
-async function startLlama(vision: boolean, revision?: string): Promise<ChildProcess> {
-    const {args, cached} = llamaArgs(vision, revision);
+/** Keep the preload attached to its terminal. Normal sessions isolate the server from client signals. */
+async function startLlama(vision: boolean, options: StartupOptions): Promise<ChildProcess> {
+    const {args, cached} = llamaArgs(vision, options.revision);
+    if (options.warm?.idleSeconds) {
+        if (args.some(arg => /^--sleep-idle-seconds(=|$)/.test(arg))) {
+            throw new Error(`Remove --sleep-idle-seconds from ${envKeys.flags} before using --idle-seconds.`);
+        }
+        args.push("--sleep-idle-seconds", options.warm.idleSeconds);
+    }
     if (cached) {
         console.error(`Using cached GGUF: ${basename(cached.path)} (revision ${cached.revision})`);
     }
@@ -160,7 +226,7 @@ async function startLlama(vision: boolean, revision?: string): Promise<ChildProc
     try {
         performance.mark("oc:server-start", {detail: cached ?? null});
         const child = spawn("llama-server", args, {
-            detached: true,
+            detached: !options.warm,
             stdio: ["ignore", log, log],
             windowsHide: true,
         });

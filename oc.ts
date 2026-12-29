@@ -2,12 +2,13 @@
 // Cross-platform launcher for the OpenCode sandbox harness.
 // Requires Node >= 22.18 (runs .ts natively).
 // Usage: oc [--vision] [sbx run args...] | oc [--vision] -p "<prompt>" [opencode run flags...] | oc gate <command> | oc tui
+// Preload in another terminal: oc warm [--vision] [--idle-seconds N]
 
 import {gate} from "./src/cli/gate/index.ts";
 import {tui} from "./src/cli/tui/index.ts";
 import {ensureConfig} from "./src/runner/config.ts";
 import {loadEnv} from "./src/runner/env.ts";
-import {ensureModelService} from "./src/runner/llama.ts";
+import {ensureModelService, warmModel} from "./src/runner/llama.ts";
 import {loadSettings} from "./src/runner/settings.ts";
 import {allowModelAccess, ensureSandbox, launchArgs, prepareSandboxWhileLoading, runSandbox} from "./src/runner/sandbox.ts";
 
@@ -17,6 +18,10 @@ export async function main(args: string[], modelTimeoutMs?: number, revision?: s
     }
     if (args[0] === "tui") {
         return tui();
+    }
+    if (args[0] === "warm") {
+        loadEnv();
+        return warmModel(args.slice(1));
     }
 
     const {vision, runArgs} = launchArgs(args);

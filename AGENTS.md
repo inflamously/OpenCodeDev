@@ -21,7 +21,13 @@ Never read, search, copy or display the real `gate.log`. It can contain sensitiv
 
 Use `oc --vision` or `oc --vision -p "Describe this screenshot" -f screenshot.png` with a file in the project. Both modes use the configured `llamacpp/local` profile and server alias `local`. OpenCode always advertises image input. Plain `oc` disables the projector with `--no-mmproj`. Vision removes that flag for this launch so `-hf` can fetch the matching projector for the same model. Vision requires `/props` to report `modalities.vision: true`. Close the session that owns port 8080 before switching modes. The launcher leaves other processes alone.
 
-Subcommands skip all of the above:
+### Model lifetime
+
+Ordinary `oc` stops its own server on exit. To preload a model across sessions, run `oc warm [--vision] [--idle-seconds N]` in a separate terminal. This starts only llama-server with the usual model settings and startup lock. Wait for “Model ready” before launching matching `oc` clients. Each client still prepares its sandbox and checks Gate. If a compatible server already exists, `oc warm` reports it and exits without taking ownership.
+
+The warm server can retain GPU memory until Ctrl+C in its terminal. On builds with `--sleep-idle-seconds`, `--idle-seconds 600` lets llama-server unload the model after ten idle minutes. The port stays occupied and the next inference reloads the weights. Finish active requests before stopping the owner to switch modes or run a fresh-start benchmark.
+
+These management commands skip model and sandbox startup:
 
 - `oc gate <command>`: manage and test the gate rules (see Gate).
 - `oc tui`: terminal UI to check on the harness (see TUI).

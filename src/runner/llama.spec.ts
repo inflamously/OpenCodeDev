@@ -26,7 +26,8 @@ net.connect = () => {
 globalThis.fetch = async url => url.endsWith("/props")
     ? {ok: !existsSync("unknown"), json: async () => ({modalities: {vision: existsSync("projector")}})}
     : {ok: existsSync("ready")};
-childProcess.spawn = (cmd, args) => {
+childProcess.spawn = (cmd, args, options) => {
+    if (cmd !== "llama-server") throw new Error("Unexpected command: " + cmd);
     appendFileSync("args", JSON.stringify(args));
     appendFileSync("starts", "start\\n");
     const child = new EventEmitter();
@@ -34,13 +35,25 @@ childProcess.spawn = (cmd, args) => {
     child.exitCode = existsSync("fail") ? 1 : null;
     child.signalCode = null;
     child.unref = () => {};
-    child.kill = () => appendFileSync("stops", "stop\\n");
+    child.kill = () => {
+        appendFileSync("stops", "stop\\n");
+        child.emit("exit", null, "SIGTERM");
+    };
+    child.ref = () => {
+        if (options.detached) throw new Error("Warm server detached from its terminal");
+        if (existsSync(".oc-llama-8080.lock")) throw new Error("Still holding startup lock");
+        setImmediate(() => {
+            if (existsSync("crash")) child.emit("exit", 7, null);
+            else process.emit("SIGINT");
+        });
+    };
     queueMicrotask(() => child.emit("spawn"));
     return child;
 };
 syncBuiltinESMExports();
-const {ensureModelService} = await import("./src/runner/llama.ts");
-await ensureModelService(existsSync("vision"));
+const {ensureModelService, warmModel} = await import("./src/runner/llama.ts");
+if (process.argv[1] === "warm") process.exitCode = await warmModel(process.argv.slice(2));
+else await ensureModelService(existsSync("vision"));
 `;
 
 function fixture(t: TestContext) {
@@ -53,8 +66,59 @@ function fixture(t: TestContext) {
     const args = ["--input-type=module", "-e", launcher];
     const start = () => spawnSync(process.execPath, args, {cwd, env, encoding: "utf8", timeout: 5000});
     const file = (name: string) => join(cwd, name);
-    return {start, file, args, cwd, env};
+    const warm = (...flags: string[]) => spawnSync(process.execPath, [...args, "warm", ...flags],
+        {cwd, env, encoding: "utf8", timeout: 5000});
+    return {start, warm, file, args, cwd, env};
 }
+
+it("preloads the same cached text model, releases the lock and stops its child on Ctrl+C", t => {
+    const {warm, file, model, launch} = modelFixture(t);
+    writeFileSync(model, "GGUF");
+    const baseline = launch();
+    rmSync(file("stops"));
+    const result = warm("--idle-seconds", "600");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Model ready/);
+    assert.deepEqual(JSON.parse(readFileSync(file("args"), "utf8")), [...baseline, "--sleep-idle-seconds", "600"]);
+    assert.equal(readFileSync(file("stops"), "utf8"), "stop\n");
+});
+
+it("leaves existing servers and their idle settings alone, including incompatible modes", t => {
+    const {warm, file} = fixture(t);
+    writeFileSync(file("listening"), "");
+    assert.match(warm().stderr, /Refusing to start another model/);
+    writeFileSync(file("ready"), "");
+    assert.match(warm("--idle-seconds", "5").stdout, /already has a healthy server/);
+    assert.match(warm("--vision").stderr, /text-only mode/);
+    assert.ok(!existsSync(file("starts")));
+    assert.ok(!existsSync(file("stops")));
+});
+
+it("checks vision on preload and reports a later crash without killing an exited child", t => {
+    const {warm, file} = fixture(t);
+    for (const flag of ["ready", "projector", "crash"]) writeFileSync(file(flag), "");
+    const result = warm("--vision");
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /Run oc --vision/);
+    assert.match(result.stderr, /llama-server exited \(7\)/);
+    const flags = JSON.parse(readFileSync(file("args"), "utf8"));
+    assert.equal(flags[0], "-hf");
+    assert.ok(!flags.includes("--no-mmproj"));
+    assert.ok(!flags.includes("--sleep-idle-seconds"));
+    assert.ok(!existsSync(file("stops")));
+});
+
+it("handles help and rejects bad idle options before spawning", t => {
+    const {warm, file, env} = fixture(t);
+    assert.match(warm("--help").stdout, /Usage: oc warm/);
+    for (const value of ["0", "1.5", "2147484", "1x"]) {
+        assert.match(warm("--idle-seconds", value).stderr, /whole number/);
+    }
+    env.CUSTOM_OC_LLAMA_FLAGS += " --sleep-idle-seconds 300";
+    assert.match(warm("--idle-seconds", "60").stderr, /CUSTOM_OC_LLAMA_FLAGS/);
+    assert.ok(!existsSync(file("starts")));
+    assert.ok(!existsSync(file(".oc-llama-8080.lock")));
+});
 
 function modelFixture(t: TestContext) {
     const loader = fixture(t);
