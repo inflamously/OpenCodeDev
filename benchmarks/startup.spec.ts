@@ -1,5 +1,6 @@
 import {strict as assert} from "node:assert";
 import {spawnSync} from "node:child_process";
+import {createHash} from "node:crypto";
 import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -80,6 +81,11 @@ globalThis.fetch = async () => {
     return {ok: !existsSync("unhealthy"), json: async () => ({modalities: {vision: false}})};
 };
 cp.spawnSync = () => ({status: 0, stdout: ""});
+cp.execFileSync = (command, args) => {
+    if (command !== "llama-server" || args.join() !== "--help") throw new Error("Unexpected host command");
+    return existsSync("legacy") ? "--no-mmap" :
+        "--no-warmup --load-mode MODE\\n- none: no special loading mode\\n--no-kv-offload";
+};
 cp.execFile = (command, args, opts, callback) => {
     const failed = existsSync("fail") || (existsSync("fail-warm") && existsSync("clients"));
     const plugin = {id: "gate", source: {type: "local", path: "/home/agent/custom-oc/plugins/gate"},
@@ -92,6 +98,7 @@ cp.spawn = (cmd, args) => {
     if (cmd === "llama-server") {
         writeFileSync("resident", "owned");
         writeFileSync("server-args", JSON.stringify(args));
+        appendFileSync("launches", JSON.stringify(args) + "\\n");
         child.exitCode = null;
         child.signalCode = null;
         const startup = ${JSON.stringify(log.replace("loaded multimodal model", "text only"))};
@@ -117,7 +124,7 @@ function fixture(t: TestContext, live = true, model = "fake") {
     const files = ["benchmarks/startup.ts", "benchmarks/measure.ts"];
     if (live) {
         files.push(
-            "benchmarks/host.ts", "benchmarks/trial.ts", "oc.ts", "src",
+            "benchmarks/host.ts", "benchmarks/trial.ts", "benchmarks/load-flags.ts", "oc.ts", "src",
             "opencode.template.jsonc", "harness/settings/lib/gate/engine.ts",
             "harness/settings/lib/gate/index.ts",
         );
@@ -131,8 +138,8 @@ function fixture(t: TestContext, live = true, model = "fake") {
     }
 
     // Run the copied CLI with a temporary home and synthetic model settings.
-    function run(...args: string[]) {
-        return spawnSync(process.execPath, ["benchmarks/startup.ts", ...args], {
+    function runCli(script: string, ...args: string[]) {
+        return spawnSync(process.execPath, [script, ...args], {
             cwd,
             timeout: 10000,
             encoding: "utf8",
@@ -151,8 +158,85 @@ function fixture(t: TestContext, live = true, model = "fake") {
             },
         });
     }
-    return {file, run};
+    const run = (...args: string[]) => runCli("benchmarks/startup.ts", ...args);
+    const compare = () => runCli("benchmarks/load-flags.ts");
+    return {file, run, compare};
 }
+
+function flagFixture(t: TestContext) {
+    const model = "org/model-GGUF:Q4";
+    const {file, compare} = fixture(t, true, model);
+    const modelFile = "model-Q4.gguf";
+    const config = {
+        model, context: 65536, vision: false, revision: "saved", modelFile,
+        prompt: "Reply with only the word OK. Do not use any tools.",
+        flagsHash: createHash("sha256").update("-np 1 --offline").digest("hex"),
+    };
+    writeFileSync(file("benchmarks/baseline.json"), JSON.stringify({config}));
+    const repo = file("model cache/models--org--model-GGUF");
+    for (const revision of ["saved", "newer"]) {
+        const folder = join(repo, "snapshots", revision);
+        mkdirSync(folder, {recursive: true});
+        writeFileSync(join(folder, modelFile), "GGUF");
+    }
+    mkdirSync(join(repo, "refs"));
+    writeFileSync(join(repo, "refs/main"), "newer");
+    return {file, compare, config};
+}
+
+it("compares one supported flag at a time against the same cached baseline", t => {
+    const {file, compare} = flagFixture(t);
+    const preference = "CUSTOM_OC_LLAMA_TEXT_LOAD_MODE=none\n";
+    writeFileSync(file(".env"), preference);
+    const result = compare();
+    assert.equal(result.status, 0, result.stderr + result.error);
+    const rows = JSON.parse(result.stdout).results;
+    const labels = ["baseline", "--no-warmup", "--load-mode none", "--no-kv-offload", "baseline"];
+    assert.deepEqual(rows.map((row: {flags: string}) => row.flags), labels);
+    const launches = readFileSync(file("launches"), "utf8").trim().split("\n");
+    assert.equal(launches.length, labels.length);
+    for (const [index, launch] of launches.entries()) {
+        const args = JSON.parse(launch);
+        assert.ok(args[1].endsWith(join("saved", "model-Q4.gguf")));
+        const extra = labels[index] === "baseline" ? [] : labels[index]!.split(" ");
+        assert.deepEqual(args.slice(args.indexOf("-np")), ["-np", "1", "--offline", ...extra, "--no-mmproj"]);
+        assert.equal(rows[index].loadToThreadpoolMs, 8662);
+    }
+    assert.ok(!existsSync(file("resident")));
+    assert.equal(readFileSync(file(".env"), "utf8"), preference);
+});
+
+it("fingerprints the text load mode used by ordinary offline trials", t => {
+    const {file, run} = fixture(t);
+    writeFileSync(file(".env"), "CUSTOM_OC_LLAMA_TEXT_LOAD_MODE=none\n");
+    const result = run("--offline");
+    assert.equal(result.status, 0, result.stderr);
+    const expected = "-np 1 --offline --load-mode none";
+    const args = JSON.parse(readFileSync(file("server-args"), "utf8"));
+    assert.deepEqual(args.slice(-6), [...expected.split(" "), "--no-mmproj"]);
+    assert.equal(JSON.parse(result.stdout).config.flagsHash, createHash("sha256").update(expected).digest("hex"));
+});
+
+it("uses the older mmap switch and skips unavailable switches", t => {
+    const {file, compare} = flagFixture(t);
+    writeFileSync(file("legacy"), "");
+    const result = compare();
+    assert.equal(result.status, 0, result.stderr);
+    const rows = JSON.parse(result.stdout).results;
+    assert.deepEqual(rows.map((row: {flags: string}) => row.flags), ["baseline", "--no-mmap", "baseline"]);
+});
+
+it("rejects a running server or changed baseline before any comparison prompt", t => {
+    const {file, compare, config} = flagFixture(t);
+    writeFileSync(file("resident"), "someone else");
+    assert.match(compare().stderr, /free port/);
+    assert.equal(readFileSync(file("resident"), "utf8"), "someone else");
+    config.flagsHash = "changed";
+    writeFileSync(file("benchmarks/baseline.json"), JSON.stringify({config}));
+    assert.match(compare().stderr, /do not match/);
+    assert.ok(!existsSync(file("clients")));
+    assert.ok(!existsSync(file("launches")));
+});
 
 it("reads history without the launcher, host process code or a GPU monitor", t => {
     const {file, run} = fixture(t, false);

@@ -91,6 +91,56 @@ may download files on first use. Run without other clients for a clean baseline.
   250 ms through client exit. Other applications count too. Missing GPU data
   appears as `null`. Use the same sampling mode throughout a comparison.
 
+## Compare llama-server loading flags
+
+With port 8080 free and the original workspace idle, run this on the host.
+
+```powershell
+node benchmarks/load-flags.ts --memory
+```
+
+[load-flags.ts](load-flags.ts) checks the model, context, prompt and offline
+flags against [baseline.json](baseline.json). It pins the saved GGUF revision.
+It reads `llama-server --help` and tests only the supported switches below.
+Each row uses the live benchmark described above, with a 120-second limit
+on model startup. Expect up to five server starts and ten archived answers.
+
+| Row | Change for this server only |
+| --- | --- |
+| baseline | Original offline settings |
+| `--no-warmup` | Skip the empty inference pass. The first prompt may take longer. |
+| `--load-mode none` or `--no-mmap` | Read weights without memory mapping. RAM usage may rise. |
+| `--no-kv-offload` | Keep the KV cache on the CPU. This may free VRAM and slow prompt processing. |
+| baseline | Repeat the original settings after the files and sandbox have been used. |
+
+The script leaves GPU layer selection, context length, cache precision and
+your `.env` unchanged. It never flushes the OS file cache. Each row reports
+the new server's timings and memory peaks. `reusedMs` measures time to first
+token on the second invocation. Compare `modelReadyMs` and `firstTokenMs`
+together. A faster health check can move work into `afterGateMs`. If the
+baseline rows differ substantially, repeat before picking a setting.
+
+### Windows result on the RTX 5090
+
+These are milliseconds from one comparison using the revision in
+`baseline.json` and a 65,536-token context. The first baseline spent
+7,943 ms checking Gate. The final baseline spent 301 ms there.
+
+| Setting | Model ready | First token | Reused |
+| --- | ---: | ---: | ---: |
+| Original, first | 12,802 | 23,498 | 1,012 |
+| `--no-warmup` | 10,262 | 13,194 | 1,128 |
+| `--load-mode none` | 5,165 | 8,371 | 1,075 |
+| `--no-kv-offload` | 10,219 | 15,175 | 1,027 |
+| Original, last | 10,236 | 13,155 | 1,268 |
+
+To use the fastest measured setting on a compatible build, add
+`CUSTOM_OC_LLAMA_TEXT_LOAD_MODE=none` to the repo's `.env`. Remove that line
+to restore llama-server's default. The setting affects new text servers only.
+`oc --vision` ignores it. An explicit load mode in `CUSTOM_OC_LLAMA_FLAGS`
+takes priority. The comparison temporarily ignores the text preference so
+both original rows stay reproducible. A first load after reboot may differ.
+
 ## Read the report
 
 All client milestones measure milliseconds from starting the Node launcher.

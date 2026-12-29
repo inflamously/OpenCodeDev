@@ -10,7 +10,7 @@ import {serverLoads, stats} from "./measure.ts";
 import type {CachedModel} from "../src/runner/llama-cache.ts";
 
 const serverLog = join(root, "llama-server.log");
-const prompt = "Reply with only the word OK. Do not use any tools.";
+export const prompt = "Reply with only the word OK. Do not use any tools.";
 
 interface Config {
     model: string;
@@ -79,7 +79,7 @@ async function historyReport(config: Config) {
     return {source: "historical server log", config, summary, loads};
 }
 
-async function liveReport(config: Config, runs: number, memory: boolean, timeoutSeconds: number, revision?: string) {
+export async function liveReport(config: Config, runs: number, memory: boolean, timeoutSeconds: number, revision?: string) {
     const {runPair} = await import("./host.ts");
     let cached: CachedModel | undefined;
     const args = [
@@ -100,20 +100,19 @@ async function liveReport(config: Config, runs: number, memory: boolean, timeout
         const offset = statSync(serverLog, {throwIfNoEntry: false})?.size ?? 0;
         const {first, warm, selected} = await runPair(args, memory, timeoutSeconds, revision);
 
+        let load;
         if (first.server === "started") {
             cached = selected;
             const loads = await serverLoads(serverLog, cached?.path ?? config.model, config.context, offset);
-            const load = loads.length === 1 ? loads[0] : null;
-            results.push({...first, load});
-        } else {
-            results.push(first);
+            load = loads.length === 1 ? loads[0] : null;
         }
-        if (warm) results.push(warm);
+        results.push({...first, load});
+        if (warm) results.push({...warm, load: undefined});
     }
 
     const started = results.filter(result => result.server === "started");
     const reused = results.filter(result => result.server === "reused");
-    const flagsHash = createHash("sha256").update(llamaFlags()).digest("hex");
+    const flagsHash = createHash("sha256").update(llamaFlags(config.vision)).digest("hex");
     return {
         config: {
             ...config, modelFile: cached && basename(cached.path), revision: cached?.revision,
@@ -127,7 +126,9 @@ async function liveReport(config: Config, runs: number, memory: boolean, timeout
     };
 }
 
-main().catch(error => {
-    console.error(String(error));
-    process.exitCode = 1;
-});
+if (import.meta.main) {
+    main().catch(error => {
+        console.error(String(error));
+        process.exitCode = 1;
+    });
+}
