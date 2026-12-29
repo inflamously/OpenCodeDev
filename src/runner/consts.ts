@@ -8,7 +8,6 @@ export const root = join(import.meta.dirname, "..", "..");
 export const settings = join(root, "harness", "settings");
 export const artifacts = join(root, "harness", "artifacts");
 export const port = 8080;
-export const visionAlias = "local-vision";
 
 const invalidNameChars = /[^a-z0-9]+/g;
 const edgeHyphens = /^-+|-+$/g;
@@ -33,6 +32,7 @@ export const sandboxVenv = "/home/agent/venv";
 /** Names of the .env keys (values are read after loadEnv(), not at import time). */
 export const envKeys = {
   model: "CUSTOM_OC_LLAMA_MODEL",
+  source: "CUSTOM_OC_LLAMA_SOURCE",
   inputContext: "CUSTOM_OC_LLAMA_INPUT_CONTEXT",
   outputContext: "CUSTOM_OC_LLAMA_OUTPUT_CONTEXT",
   flags: "CUSTOM_OC_LLAMA_FLAGS",

@@ -47,13 +47,90 @@ function fixture(t: TestContext) {
     const cwd = mkdtempSync(join(tmpdir(), "oc-loader-"));
     t.after(() => rmSync(cwd, {recursive: true, force: true}));
     cpSync(import.meta.dirname, join(cwd, "src/runner"), {recursive: true});
-    const env = {...process.env, HOME: cwd, USERPROFILE: cwd, CUSTOM_OC_LLAMA_MODEL: "fake", CUSTOM_OC_LLAMA_INPUT_CONTEXT: "1",
+    const env = {...process.env, HOME: cwd, USERPROFILE: cwd, HF_HUB_CACHE: join(cwd, "model cache"),
+        CUSTOM_OC_LLAMA_SOURCE: "auto", LLAMA_ARG_HF_FILE: "", CUSTOM_OC_LLAMA_MODEL: "fake", CUSTOM_OC_LLAMA_INPUT_CONTEXT: "1",
         CUSTOM_OC_LLAMA_FLAGS: "-np 1 --no-mmproj --jinja"};
     const args = ["--input-type=module", "-e", launcher];
     const start = () => spawnSync(process.execPath, args, {cwd, env, encoding: "utf8", timeout: 5000});
     const file = (name: string) => join(cwd, name);
     return {start, file, args, cwd, env};
 }
+
+function modelFixture(t: TestContext) {
+    const loader = fixture(t);
+    loader.env.CUSTOM_OC_LLAMA_MODEL = "org/model-GGUF:Q4";
+    const dir = join(loader.env.HF_HUB_CACHE, "models--org--model-GGUF", "snapshots", "one");
+    mkdirSync(dir, {recursive: true});
+    writeFileSync(loader.file("ready"), "");
+    const model = join(dir, "model-Q4.gguf");
+    const launch = () => {
+        const result = loader.start();
+        assert.equal(result.status, 0, result.stderr);
+        const args: string[] = JSON.parse(readFileSync(loader.file("args"), "utf8"));
+        rmSync(loader.file("args"));
+        return args;
+    };
+    return {...loader, dir, model, launch};
+}
+
+it("uses native resolution on a miss, then opens the exact cached quant directly", t => {
+    const {dir, model, launch, env} = modelFixture(t);
+    writeFileSync(join(dir, "model-Q4_K_M.gguf"), "GGUF");
+    writeFileSync(join(dir, "mmproj-BF16.gguf"), "GGUF");
+    const native = launch();
+    assert.deepEqual(native.slice(0, 2), ["-hf", env.CUSTOM_OC_LLAMA_MODEL]);
+    writeFileSync(model, "version https://git-lfs.github.com/spec/v1");
+    assert.deepEqual(launch(), native);
+    writeFileSync(model, "GGUF");
+    assert.deepEqual(launch(), ["-m", model, ...native.slice(2)]);
+
+    env.CUSTOM_OC_LLAMA_SOURCE = "hf";
+    assert.deepEqual(launch(), native);
+});
+
+it("keeps native projector discovery and explicit file selection on a cache hit", t => {
+    const {env, file, model, launch} = modelFixture(t);
+    writeFileSync(model, "GGUF");
+    env.LLAMA_ARG_HF_FILE = "chosen.gguf";
+    assert.equal(launch()[0], "-hf");
+    env.LLAMA_ARG_HF_FILE = "";
+    env.CUSTOM_OC_LLAMA_FLAGS = "--hf-file chosen.gguf";
+    assert.equal(launch()[0], "-hf");
+    env.CUSTOM_OC_LLAMA_FLAGS = "--no-mmproj";
+    writeFileSync(file("vision"), "");
+    writeFileSync(file("projector"), "");
+    const vision = launch();
+    assert.equal(vision[0], "-hf");
+    assert.ok(!vision.includes("--no-mmproj"));
+});
+
+it("rejects incomplete offline weights before spawn and permits retry after cache repair", t => {
+    const {dir, file, env, start, launch} = modelFixture(t);
+    const first = join(dir, "model-Q4-00001-of-00002.gguf");
+    const second = join(dir, "model-Q4-00002-of-00002.gguf");
+    writeFileSync(first, "GGUF");
+    writeFileSync(second, "");
+    assert.equal(launch()[0], "-hf");
+    env.CUSTOM_OC_LLAMA_SOURCE = "offline";
+    assert.match(start().stderr, /Missing or invalid GGUF: model-Q4-00002/);
+    assert.ok(!existsSync(file("args")));
+    assert.ok(!existsSync(file(".oc-llama-8080.lock")));
+    writeFileSync(second, "GGUF");
+    const offline = launch();
+    assert.deepEqual(offline.slice(0, 2), ["-m", first]);
+    assert.ok(offline.includes("--offline"));
+});
+
+it("checks for reuse before cache resolution and rejects a misspelled source", t => {
+    const {file, env, start} = modelFixture(t);
+    env.CUSTOM_OC_LLAMA_SOURCE = "offline";
+    writeFileSync(file("listening"), "");
+    assert.equal(start().status, 0);
+    rmSync(file("listening"));
+    env.CUSTOM_OC_LLAMA_SOURCE = "ofline";
+    assert.match(start().stderr, /CUSTOM_OC_LLAMA_SOURCE/);
+    assert.ok(!existsSync(file("starts")));
+});
 
 it("uses the same model with a projector only on vision launches", (t) => {
     const {start, file, env} = fixture(t);
@@ -74,7 +151,7 @@ it("uses the same model with a projector only on vision launches", (t) => {
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(readFileSync(file("args"), "utf8")), [
         "-hf", "fake", "-c", "1", "--port", "8080", "--host", "127.0.0.1",
-        "--alias", "local-vision", "-np", "1", "--jinja",
+        "--alias", "local", "-np", "1", "--jinja",
     ]);
 });
 

@@ -11,25 +11,21 @@ import {parseSettings} from "./settings.ts";
 import {asSandboxPath, hasGitMount, hostPathMountArgs, launchArgs, mountReadOnly, sandboxExists} from "./sandbox.ts";
 
 describe("launchArgs", () => {
-    const model = ["--model", "llamacpp/local-vision"];
-
-    it("selects the vision profile only for a leading --vision", () => {
+    it("consumes a leading --vision without passing a model command to OpenCode", () => {
         assert.deepEqual(launchArgs([]), {vision: false, runArgs: []});
-        assert.deepEqual(launchArgs(["--vision"]), {vision: true, runArgs: ["--", ...model]});
+        assert.deepEqual(launchArgs(["--vision"]), {vision: true, runArgs: []});
         assert.deepEqual(launchArgs(["--vision", "-w", "docs", "--", "--continue"]).runArgs,
-            ["-w", "docs", "--", "--continue", ...model]);
+            ["-w", "docs", "--", "--continue"]);
         assert.deepEqual(launchArgs(["--", "--vision"]), {vision: false, runArgs: ["--", "--vision"]});
         assert.deepEqual(launchArgs(["-p", "--vision"]), {vision: false, runArgs: ["--", "run", "--vision"]});
     });
 
-    it("forwards the prompt and file options and rejects conflicting model selections", () => {
+    it("forwards only the requested prompt and file options in vision mode", () => {
         for (const flag of ["-p", "--prompt"]) {
             assert.deepEqual(launchArgs(["--vision", flag, "describe", "-f", "shot.png"]).runArgs,
-                ["--", "run", "describe", "-f", "shot.png", ...model]);
+                ["--", "run", "describe", "-f", "shot.png"]);
             assert.throws(() => launchArgs(["--vision", flag]), /Usage/);
-            assert.throws(() => launchArgs(["--vision", flag, "describe", "-m", "other"]), /already selects/);
         }
-        assert.throws(() => launchArgs(["--vision", "--", "--model=other"]), /already selects/);
     });
 });
 

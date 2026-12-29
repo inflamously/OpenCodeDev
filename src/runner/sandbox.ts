@@ -4,7 +4,7 @@ import childProcess from "node:child_process";
 import {once} from "node:events";
 import {lstatSync, type Stats} from "node:fs";
 import {join, posix, win32} from "node:path";
-import {artifacts, llamaHost, name, sandboxVenv, settings, visionAlias} from "./consts.ts";
+import {artifacts, llamaHost, name, sandboxVenv, settings} from "./consts.ts";
 import {interruptWorkspace, monitorGate, requireGate} from "./gate.ts";
 import type {OcProcessInstance} from "./model.ts";
 import {loadSettings, type RunnerSettings, settingsFile} from "./settings.ts";
@@ -115,6 +115,7 @@ async function waitForClient(client: childProcess.ChildProcess, args: string[]):
 /** Both interactive and prompt runs must use the checked OpenCode service. */
 export async function runSandbox(args: string[]): Promise<number> {
     const target = await requireGate(asSandboxPath(process.cwd()), args);
+    performance.mark("oc:gate-ready");
     const client = childProcess.spawn("sbx", ["run", "--name", name, ...args], {stdio: "inherit"});
     const controller = new AbortController();
     const exited = waitForClient(client, args);
@@ -158,19 +159,7 @@ export function promptArgs(args: string[]): string[] | undefined {
 export function launchArgs(args: string[]) {
     const vision = args[0] === "--vision";
     const rest = vision ? args.slice(1) : args;
-    const prompt = promptArgs(rest);
-    const runArgs = prompt ?? [...rest];
-    if (vision) {
-        if (!runArgs.includes("--")) runArgs.push("--");
-        const start = prompt ? 3 : runArgs.indexOf("--") + 1;
-        const end = runArgs.indexOf("--", start);
-        const options = runArgs.slice(start, end === -1 ? undefined : end);
-        if (options.some(arg => arg === "-m" || arg === "--model" || arg.startsWith("--model="))) {
-            throw new Error("--vision already selects the local vision profile. Omit --model or -m.");
-        }
-        runArgs.splice(start + options.length, 0, "--model", `llamacpp/${visionAlias}`);
-    }
-    return {vision, runArgs};
+    return {vision, runArgs: promptArgs(rest) ?? rest};
 }
 
 /** `.git` of the project folder (the workspace). */

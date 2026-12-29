@@ -4,17 +4,18 @@ import {type ChildProcess, spawn} from "node:child_process";
 import {once} from "node:events";
 import {closeSync, fstatSync, openSync, readSync} from "node:fs";
 import {connect} from "node:net";
-import {join} from "node:path";
+import {basename, join} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
-import {envKeys, port, root, visionAlias} from "./consts.ts";
-import {env_flag} from "./env.ts";
+import {envKeys, port, root} from "./consts.ts";
+import {env_flag, llamaFlags} from "./env.ts";
+import {cachedModel} from "./llama-cache.ts";
 import {claimStartup} from "./llama-lock.ts";
 
 const host = "127.0.0.1";
 const logPath = join(root, "llama-server.log");
 
 /** llama-server can spend minutes loading before it starts listening. Serialize that entire window. */
-export async function ensureModelService(vision = false): Promise<void> {
+export async function ensureModelService(vision = false, modelTimeoutMs?: number, revision?: string): Promise<void> {
     if (await existingServerReady(vision)) {
         return;
     }
@@ -24,9 +25,9 @@ export async function ensureModelService(vision = false): Promise<void> {
         if (await existingServerReady(vision)) {
             return;
         }
-        const child = await startLlama(vision);
+        const child = await startLlama(vision, revision);
         lock.track(child.pid!);
-        await waitUntilHealthy(child);
+        await waitUntilHealthy(child, modelTimeoutMs);
         if (vision) await checkMode(vision, false);
     } finally {
         lock.release();
@@ -80,9 +81,9 @@ async function checkMode(vision: boolean, existing: boolean): Promise<void> {
 }
 
 /** Resolve true if llama-server's /health endpoint reports ok. */
-async function checkServiceHealth(): Promise<boolean> {
+async function checkServiceHealth(timeoutMs = 3000): Promise<boolean> {
     try {
-        const response = await fetch(`http://${host}:${port}/health`, {signal: AbortSignal.timeout(3000)});
+        const response = await fetch(`http://${host}:${port}/health`, {signal: AbortSignal.timeout(timeoutMs)});
         await response.body?.cancel();
         return response.ok;
     } catch {
@@ -90,26 +91,42 @@ async function checkServiceHealth(): Promise<boolean> {
     }
 }
 
-/** Build the llama-server command line from .env. */
-function llamaArgs(vision: boolean): string[] {
-    const flags = (process.env[envKeys.flags]?.match(/\S+/g) ?? []).filter(flag => flag !== "--no-mmproj");
-    // Let -hf discover the matching projector only for an explicit vision launch.
+/** Resolve only after checking for a healthy server and taking the startup lock. */
+function llamaArgs(vision: boolean, revision?: string) {
+    const model = env_flag(envKeys.model);
+    const source = process.env[envKeys.source] ?? "auto";
+    if (!["auto", "hf", "offline"].includes(source)) {
+        throw new Error(`${envKeys.source} must be auto, hf or offline.`);
+    }
+
+    const flags = (llamaFlags().match(/\S+/g) ?? []).filter(flag => flag !== "--no-mmproj");
     if (!vision) flags.push("--no-mmproj");
-    return [
-        "-hf", env_flag(envKeys.model),
+
+    // Let llama.cpp select the matching projector and honor explicit HF file overrides.
+    const hfFile = process.env.LLAMA_ARG_HF_FILE || flags.some(flag => /^(-hff|--hf-file)(=|$)/.test(flag));
+    const useCache = source !== "hf" && !vision && !hfFile;
+    if (revision && !useCache) throw new Error("Cannot select a cached revision with native Hugging Face resolution.");
+    const cached = useCache ? cachedModel(model, flags.includes("--offline"), revision) : undefined;
+    const args = [
+        ...(cached ? ["-m", cached.path] : ["-hf", model]),
         "-c", env_flag(envKeys.inputContext),
         "--port", String(port),
         "--host", host,
-        "--alias", vision ? visionAlias : "local",
+        "--alias", "local",
         ...flags,
     ];
+    return {args, cached};
 }
 
 /** Spawn llama-server detached, appending its output to the log; oc stops it on exit. */
-async function startLlama(vision: boolean): Promise<ChildProcess> {
-    const args = llamaArgs(vision);
+async function startLlama(vision: boolean, revision?: string): Promise<ChildProcess> {
+    const {args, cached} = llamaArgs(vision, revision);
+    if (cached) {
+        console.error(`Using cached GGUF: ${basename(cached.path)} (revision ${cached.revision})`);
+    }
     const log = openSync(logPath, "a");
     try {
+        performance.mark("oc:server-start", {detail: cached ?? null});
         const child = spawn("llama-server", args, {
             detached: true,
             stdio: ["ignore", log, log],
@@ -127,7 +144,10 @@ async function startLlama(vision: boolean): Promise<ChildProcess> {
 }
 
 /** Print new log output until llama-server is healthy; exit oc if it dies first. */
-async function waitUntilHealthy(child: ChildProcess): Promise<void> {
+async function waitUntilHealthy(child: ChildProcess, timeoutMs?: number): Promise<void> {
+    // Only the benchmark supplies a deadline. An ordinary oc launch can download large models.
+    const deadline = timeoutMs === undefined ? Infinity : performance.now() + timeoutMs;
+    const remaining = () => Math.max(0, Math.ceil(deadline - performance.now()));
     console.log(`Waiting for model... (log: ${logPath})`);
     const log = openSync(logPath, "r");
     // A detached server does not receive the terminal's Ctrl-C during startup.
@@ -136,13 +156,16 @@ async function waitUntilHealthy(child: ChildProcess): Promise<void> {
     process.once("SIGTERM", cancel);
     try {
         let offset = fstatSync(log).size;
-        while (!await checkServiceHealth()) {
+        while (!await checkServiceHealth(Math.min(3000, remaining()))) {
             offset = printNew(log, offset);
             const exit = child.exitCode ?? child.signalCode;
             if (exit !== null) {
                 throw new Error(`llama-server exited (${exit}) before it became healthy. See ${logPath}`);
             }
-            await sleep(1000);
+            if (remaining() === 0) {
+                throw new Error(`Model startup timed out after ${timeoutMs} ms. See ${logPath}`);
+            }
+            await sleep(Math.min(1000, remaining()));
         }
         printNew(log, offset);
     } finally {
