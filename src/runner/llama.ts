@@ -98,7 +98,7 @@ async function startIfNeeded(vision: boolean, options: StartupOptions): Promise<
     }
 }
 
-/** A failure on either side cancels the other wait. Only the model has a startup deadline. */
+/** A failure on either side cancels the other wait. The model timeout only covers its health check. */
 async function finishStartup(
     child: ChildProcess, vision: boolean, timeoutMs?: number, whileLoading?: WhileLoading,
 ) {

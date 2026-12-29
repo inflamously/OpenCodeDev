@@ -10,7 +10,10 @@
    it also runs and stops its own `nvidia-smi` query.
 4. [trial.ts](trial.ts) calls [oc.ts](../oc.ts). The normal launcher can write
    config and logs, download a model, create a sandbox and grant it access to
-   port 8080. It stops its own model server when the child exits.
+   port 8080. If the sandbox is ready while a new model is still loading,
+   one early plugin query can start the workspace's OpenCode service. The
+   service can outlive a failed model load. The launcher checks Gate again
+   after granting access and stops its own model server when the child exits.
 
 The prompt asks for no tools. Gate still controls permissions. If OpenCode
 uses a tool, the benchmark discards the result after the fact. Run in an
@@ -145,8 +148,19 @@ both original rows stay reproducible. A first load after reboot may differ.
 
 All client milestones measure milliseconds from starting the Node launcher.
 `serverStartMs` is null for reuse. `modelReadyMs`, `sandboxReadyMs` and
-`gateReadyMs` include all earlier work. Subtract adjacent milestones for
-individual costs. `clientExitMs` includes the full answer.
+`gateReadyMs` include all earlier work. `clientExitMs` includes the full answer.
+
+- `openCodeWarmup` reports the start and end of the early plugin query, or
+  `null` if skipped. Both timestamps use the launcher start as zero. An
+  `empty` result means OpenCode had no plugins to report yet. Even an
+  `active` result requires a fresh check before the client launches.
+- `sandboxReadyMs - modelReadyMs` includes any remaining sandbox setup,
+  unfinished warmup and the model access grant. Some work overlaps the
+  model load, so adding the full warmup duration would count it twice.
+- `gateChecksMs` lists individual query durations during final verification.
+  `gateReadyMs - sandboxReadyMs` also includes the 250 ms waits between
+  attempts. Compare these with the warmup and `firstTokenMs` to see whether
+  the launch got faster overall.
 
 `firstTokenMs` uses the start of the first nonempty reasoning or text part
 that OpenCode records. `firstTextMs` uses the first answer text. OpenCode may

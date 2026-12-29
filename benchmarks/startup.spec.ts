@@ -83,6 +83,7 @@ globalThis.fetch = async () => {
     return {ok: !existsSync("unhealthy"), json: async () => ({modalities: {vision: false}})};
 };
 cp.spawnSync = (command, args) => {
+    if (args[0] === "create") writeFileSync("created", "");
     if (args[0] === "policy") writeFileSync("granted", "");
     return {status: 0, stdout: ""};
 };
@@ -92,7 +93,8 @@ cp.execFileSync = (command, args) => {
         "--no-warmup --load-mode MODE\\n- none: no special loading mode\\n--no-kv-offload";
 };
 cp.execFile = (command, args, opts, callback) => {
-    if (args[0] === "ls") return callback(null, {stdout: ""});
+    // Let an immediately healthy model finish before sandbox discovery returns.
+    if (args[0] === "ls") return setImmediate(() => callback(null, {stdout: ""}));
     if (args[0] === "create") {
         writeFileSync("created", "");
         return callback(null, {stdout: ""});
@@ -315,6 +317,18 @@ it("never authorizes a client from an early active Gate response", t => {
     assert.deepEqual(probes[0].args.slice(-2), ["--server", "http://localhost:9000"]);
     assert.ok(!existsSync(file("clients")));
     assert.ok(!existsSync(file("resident")));
+});
+
+it("stops a failed early Gate check before granting access or launching a client", t => {
+    const {file, run} = fixture(t);
+    writeFileSync(file("hold-model"), "");
+    writeFileSync(file("fail"), "");
+    const result = run("--model-timeout", "2");
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Gate check failed during OpenCode warmup/);
+    for (const name of ["granted", "clients", "resident", ".oc-llama-8080.lock"]) {
+        assert.ok(!existsSync(file(name)), name);
+    }
 });
 
 it("preserves existing flags when requesting a cache-only server", t => {
