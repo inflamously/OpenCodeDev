@@ -94,6 +94,38 @@ it("saves a wrapped request only after the full selection is visible", async (t)
   ]);
 });
 
+it("refuses to save a request that wide characters would push off the screen", async (t) => {
+  const command = "curl http://example.test # " + "\u6f22".repeat(500) + " git status";
+  const {view, file} = await fixture(t, [{...request, resources: [command]}]);
+  const small = view.render(80, 22);
+  // One printable ASCII character is one column. Only our own heading and ellipsis are exceptions.
+  assert.match(small.slice(2).join("").replace(/\x1b\[\d+m|\u2026/g, ""), /^[\x20-\x7e]+$/);
+  view.key("a");
+  assert.ok(!existsSync(file));
+  const large = view.render(80, 60).join("");
+  assert.ok(large.includes("curl http://example.test"));
+  assert.ok(large.includes("\\u6f22"));
+  view.key("a");
+  assert.equal(JSON.parse(readFileSync(file, "utf8"))[0].resource, command);
+});
+
+it("reads only the end of an oversized log", async (t) => {
+  const {dir, history} = await fixture(t);
+  const old = JSON.stringify({...request, resources: ["old"]}) + "\n";
+  writeFileSync(history, old + "x".repeat(2 * 1024 * 1024) + "\n" + JSON.stringify(request) + "\n");
+  const {readLog} = await import(pathToFileURL(join(dir, "harness/settings/lib/gate/index.ts")).href);
+  assert.deepEqual(readLog(10), [request]);
+});
+
+it("rejects --agent without an ID instead of saving a rule for every agent", async (t) => {
+  const {dir, file} = await fixture(t);
+  const {gate} = await import(pathToFileURL(join(dir, "src/cli/gate/index.ts")).href);
+  const errors = t.mock.method(console, "error", () => {});
+  for (const agent of [["--agent"], ["--agent", ""]]) assert.equal(gate(["allow", "read", "*", ...agent]), 1);
+  assert.equal(errors.mock.callCount(), 2);
+  assert.ok(!existsSync(file));
+});
+
 async function loadPluginCheck(dir: string) {
   const plugin = await import(pathToFileURL(join(dir, "harness/settings/plugins/gate/index.ts")).href);
   let evaluate!: (event: typeof request & {sessionID: string; message?: string}) => void;

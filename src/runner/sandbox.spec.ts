@@ -203,7 +203,7 @@ interface StartOptions {
     args?: string[];
     exitStatus?: number | null;
     tty?: boolean;
-    interrupt?: boolean;
+    interrupt?: NodeJS.Signals;
     plantConfig?: boolean;
 }
 
@@ -223,6 +223,7 @@ const record = args => console.log(JSON.stringify(args));
 if (tty) {
     Object.defineProperty(process.stdin, "isTTY", {value: true});
     Object.defineProperty(process.stdout, "isTTY", {value: true});
+    Object.defineProperty(process.stderr, "isTTY", {value: true});
 }
 
 childProcess.spawnSync = (command, args) => {
@@ -255,9 +256,9 @@ childProcess.spawn = (command, args) => {
     };
     if (interrupt) {
         process.nextTick(() => {
-            process.emit("SIGINT");
+            process.emit(interrupt);
             record(["leaving"]);
-            client.emit("exit", null, "SIGINT");
+            client.emit("exit", null, interrupt);
         });
     } else if (exitStatus !== null) {
         process.nextTick(() => client.emit("exit", exitStatus));
@@ -265,9 +266,10 @@ childProcess.spawn = (command, args) => {
     return client;
 };
 ensureSandbox();
-const listeners = process.listenerCount("SIGINT");
+const count = () => ["SIGINT", "SIGTERM", "SIGHUP"].map(signal => process.listenerCount(signal)).join();
+const listeners = count();
 process.exitCode = await runSandbox(args);
-if (process.listenerCount("SIGINT") !== listeners) throw new Error("Leaked SIGINT handler");
+if (count() !== listeners) throw new Error("Leaked signal handler");
 `;
 
 describe("sandbox setup", () => {
@@ -375,6 +377,25 @@ describe("sandbox setup", () => {
         assert.doesNotMatch(start({existing: false}).stderr, /mount unverified/);
     });
 
+    it("reviews new host files after an interrupted prompt", t => {
+        const {start, project} = fixture(t);
+        assert.equal(start({existing: false}).status, 0);
+        for (const interrupt of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+            const result = start({args: ["--", "run", "sample"], plantConfig: true, interrupt});
+            assert.equal(result.status, 130, result.stderr);
+            assert.match(result.stderr, /AGENTS.md.*mount unverified/);
+            rmSync(join(project, "AGENTS.md"));
+        }
+    });
+
+    it("makes warnings visible after terminal output that conceals text", t => {
+        const {start} = fixture(t);
+        assert.equal(start({existing: false}).status, 0);
+        const result = start({args: ["--", "run", "sample"], tty: true, plantConfig: true});
+        assert.ok(result.stderr.includes("\x1b[!p\x1b[0mReview"));
+        assert.ok(!result.stdout.includes("\x1b"));
+    });
+
     it("requests only llama-server on creation and reuse, stopping on policy errors", (t) => {
         const {id, policy, probe, launch, start} = fixture(t);
         const first = start({existing: false, policyStatus: 7});
@@ -463,7 +484,7 @@ describe("sandbox setup", () => {
         const {start} = fixture(t);
         const normal = start({tty: true, exitStatus: 7});
         assert.equal(normal.status, 7, normal.stderr);
-        const interrupted = start({tty: true, interrupt: true});
+        const interrupted = start({tty: true, interrupt: "SIGINT"});
         assert.equal(interrupted.status, 130, interrupted.stderr);
         assert.deepEqual(interrupted.calls.at(-1), ["leaving"]);
         const stopped = start({tty: true, exitStatus: null});
@@ -515,10 +536,10 @@ describe("hasGitMount", () => {
         assert.equal(hasGitMount(join(dir, "repo", ".git")), true);
     });
 
-    it("is false for a .git file (worktree)", () => {
+    it("protects the .git file of a worktree", () => {
         mkdirSync(join(dir, "worktree"));
         writeFileSync(join(dir, "worktree", ".git"), "gitdir: elsewhere\n");
-        assert.equal(hasGitMount(join(dir, "worktree", ".git")), false);
+        assert.equal(hasGitMount(join(dir, "worktree", ".git")), true);
     });
 
     it("is false when .git is missing", () => {

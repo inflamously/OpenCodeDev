@@ -60,9 +60,10 @@ const stub = `
 import cp from "node:child_process";
 import {EventEmitter} from "node:events";
 import {appendFileSync, existsSync, rmSync, writeFileSync} from "node:fs";
-import {basename} from "node:path";
+import {basename, dirname} from "node:path";
 import {syncBuiltinESMExports} from "node:module";
 import net from "node:net";
+import {Readable} from "node:stream";
 
 net.connect = () => {
     const socket = new EventEmitter();
@@ -90,7 +91,8 @@ cp.spawnSync = (command, args) => {
     if (args[0] === "policy") writeFileSync("granted", "");
     return {status: 0, stdout: ""};
 };
-cp.execFileSync = (command, args) => {
+cp.execFileSync = (command, args, options) => {
+    if (options.cwd !== dirname(command)) throw new Error("Host program started in the project");
     if (basename(command, ".exe") !== "llama-server" || args.join() !== "--help") throw new Error("Unexpected host command");
     return existsSync("legacy") ? "--no-mmap" :
         "--no-warmup --load-mode MODE\\n- none: no special loading mode\\n--no-kv-offload";
@@ -119,9 +121,18 @@ cp.execFile = (command, args, opts, callback) => {
     const data = early && existsSync("empty") ? [] : [plugin];
     callback(null, {stdout: JSON.stringify({location: {directory: args[3]}, data})});
 };
-cp.spawn = (cmd, args) => {
+cp.spawn = (cmd, args, options) => {
+    if (basename(cmd, ".exe") !== "sbx") {
+        if (options.cwd !== dirname(cmd)) throw new Error("Host program started in the project");
+    }
     const child = new EventEmitter();
     child.pid = process.pid;
+    if (basename(cmd, ".exe") === "nvidia-smi") {
+        child.exitCode = null;
+        child.stdout = Readable.from(["0, 1234\\n"]);
+        child.kill = () => {};
+        return child;
+    }
     if (basename(cmd, ".exe") === "llama-server") {
         writeFileSync("resident", "owned");
         writeFileSync("server-args", JSON.stringify(args));
@@ -338,6 +349,12 @@ it("stops a failed early Gate check before granting access or launching a client
     for (const name of ["granted", "clients", "resident", ".oc-llama-8080.lock"]) {
         assert.ok(!existsSync(file(name)), name);
     }
+});
+
+it("reads GPU memory without starting the monitor in the project", t => {
+    const result = fixture(t).run("--memory");
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).results[0].peakVramMiB, {0: 1234});
 });
 
 it("preserves existing flags when requesting a cache-only server", t => {

@@ -9,7 +9,7 @@ import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {envKeys, port, root} from "./consts.ts";
 import {env_flag, llamaFlags} from "./env.ts";
-import {executable} from "./executable.ts";
+import {executable, trustedCwd} from "./executable.ts";
 import {ensureKeyFile, serverProps} from "./llama-auth.ts";
 import {cachedModel} from "./llama-cache.ts";
 import {claimStartup} from "./llama-lock.ts";
@@ -227,7 +227,9 @@ async function startLlama(vision: boolean, options: StartupOptions): Promise<Chi
     const log = openSync(logPath, "a");
     try {
         performance.mark("oc:server-start", {detail: cached ?? null});
-        const child = spawn(executable("llama-server"), args, {
+        const server = executable("llama-server");
+        const child = spawn(server, args, {
+            cwd: trustedCwd(server),
             detached: !options.warm,
             stdio: ["ignore", log, log],
             windowsHide: true,

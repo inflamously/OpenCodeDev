@@ -13,7 +13,7 @@ import childProcess from "node:child_process";
 import net from "node:net";
 import {EventEmitter} from "node:events";
 import {appendFileSync, existsSync, readFileSync} from "node:fs";
-import {basename} from "node:path";
+import {basename, dirname} from "node:path";
 import {syncBuiltinESMExports} from "node:module";
 
 net.connect = () => {
@@ -36,6 +36,8 @@ globalThis.fetch = async (url, options) => {
 };
 childProcess.spawn = (cmd, args, options) => {
     if (basename(cmd, ".exe") !== "llama-server") throw new Error("Unexpected command: " + cmd);
+    // llama.cpp loads backend libraries from its working directory.
+    if (options.cwd !== dirname(cmd)) throw new Error("Host program started in the project");
     appendFileSync("args", JSON.stringify(args));
     appendFileSync("starts", "start\\n");
     const child = new EventEmitter();

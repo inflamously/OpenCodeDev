@@ -6,14 +6,15 @@ import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {envKeys, port} from "../src/runner/consts.ts";
 import {env_flag, llamaFlags, loadEnv} from "../src/runner/env.ts";
-import {executable} from "../src/runner/executable.ts";
+import {executable, trustedCwd} from "../src/runner/executable.ts";
 import {existingServerReady} from "../src/runner/llama.ts";
 import {liveReport, prompt} from "./startup.ts";
 
 function loadingFlags() {
     // Builds differ. Only pass known switches advertised by the installed binary.
-    const help = execFileSync(executable("llama-server"), ["--help"], {
-        encoding: "utf8", windowsHide: true, timeout: 10000,
+    const server = executable("llama-server");
+    const help = execFileSync(server, ["--help"], {
+        cwd: trustedCwd(server), encoding: "utf8", windowsHide: true, timeout: 10000,
     });
     const flags = [];
     if (/--no-warmup\b/.test(help)) flags.push("--no-warmup");

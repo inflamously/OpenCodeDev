@@ -2,17 +2,17 @@
 import {
   decide, gatesFile, loadRules, type LogEntry, logFile, readLog, type Rule, saveRules,
 } from "../../../../harness/settings/lib/gate/index.ts";
-import { escapeField, quoteField } from "../../gate/format.ts";
+import { asciiField, escapeField } from "../../gate/format.ts";
 import { keys } from "../keys.ts";
 import { dim, fit, inverse, red } from "../screen.ts";
 import { type Redraw, type View, watchFiles } from "../view.ts";
 
 type Request = Pick<Rule, "action" | "resource" | "agent">;
 
-// Escape control characters before displaying sandbox-provided text on the host.
+// Wide or look-alike characters could hide part of the request or disguise it. Show them as escapes.
 function describeRequest(row: Request): string {
-  const agent = row.agent === undefined ? "all agents" : quoteField(row.agent);
-  return [agent.padEnd(12), quoteField(row.action).padEnd(12), quoteField(row.resource)].join(" ");
+  const agent = row.agent === undefined ? "all agents" : asciiField(row.agent);
+  return [agent.padEnd(12), asciiField(row.action).padEnd(12), asciiField(row.resource)].join(" ");
 }
 
 /** Only wrap the selected request. Bound the work even for very long log entries. */
@@ -47,7 +47,8 @@ function requestsFrom(entry: LogEntry): Request[] {
 function recentRequests(dismissed: Set<string>): Request[] {
   const rules = loadRules();
   const requests = new Map<string, Request>();
-  for (const request of readLog(200).reverse().flatMap(requestsFrom)) {
+  // One log entry can hold any number of resources. Bound the work on every reload.
+  for (const request of readLog(200).reverse().flatMap(requestsFrom).slice(0, 1000)) {
     const id = JSON.stringify(request);
     if (!dismissed.has(id) && !requests.has(id) && stillAsks(rules, request)) {
       requests.set(id, request);

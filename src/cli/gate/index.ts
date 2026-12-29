@@ -12,7 +12,7 @@ const usage = `Usage: oc gate <command>
   allow|ask|deny <action> <resource>     Append a rule (last match wins)
   rm <n>                                 Remove rule n (from list)
   test <action> <resource>...            Show what the gate decides
-  log [n]                                Show the last n decisions (default 20)
+  log [n]                                Show the last n decisions (default 20, from the last 1 MiB)
 
 Options: --agent <id>   Limit a rule / test to one agent (wildcards allowed)
 
@@ -22,9 +22,9 @@ Rules: ${gatesFile}`;
 
 /** Run `oc gate` with its args and return the exit code. */
 export function gate(argv: string[]): number {
-  const { args, agent } = parse(argv);
-  const [cmd = "list", ...commandArgs] = args;
   try {
+    const { args, agent } = parse(argv);
+    const [cmd = "list", ...commandArgs] = args;
     switch (cmd) {
       case "list":
         return list();
@@ -61,6 +61,8 @@ function parse(argv: string[]) {
   for (const arg of tokens) {
     if (arg === "--agent") {
       agent = tokens.next().value;
+      // Without this check the rule would silently apply to every agent.
+      if (!agent) throw new Error("--agent needs an agent ID.");
     } else {
       args.push(arg);
     }

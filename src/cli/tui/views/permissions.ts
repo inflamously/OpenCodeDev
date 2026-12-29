@@ -1,7 +1,7 @@
 // Permissions tab: the gate rules from gates.json, live-reloaded when the file changes.
 
 import { defaultEffect, type Effect, gatesFile, loadRules, type Rule } from "../../../../harness/settings/lib/gate/index.ts";
-import { escapeField } from "../../gate/format.ts";
+import { asciiField, escapeField } from "../../gate/format.ts";
 import { keys } from "../keys.ts";
 import { dim, fit, green, inverse, red, yellow } from "../screen.ts";
 import { type Redraw, type View, watchFiles } from "../view.ts";
@@ -74,8 +74,8 @@ export class PermissionsView implements View {
     this.rules.slice(this.scroll, this.scroll + visible).forEach((r, k) => {
       const i = this.scroll + k;
       const number = String(i + 1).padStart(3);
-      const resource = (r.exact ? "[exact] " : "") + escapeField(r.resource);
-      const text = line(number, r.effect, escapeField(r.action), escapeField(r.agent ?? "*"), resource, colors[r.effect]);
+      const resource = (r.exact ? "[exact] " : "") + plain(r.resource);
+      const text = line(number, r.effect, plain(r.action), plain(r.agent ?? "*"), resource, colors[r.effect]);
       out.push(i === this.selected ? inverse(text) : text);
     });
 
@@ -97,6 +97,10 @@ export class PermissionsView implements View {
     }
     this.selected = Math.min(this.selected, Math.max(0, this.rules.length - 1));
   }
+}
+
+function plain(value: string): string {
+  return asciiField(value).slice(1, -1);
 }
 
 function clamp(n: number, min: number, max: number): number {

@@ -9,6 +9,12 @@ export function quoteField(value: string): string {
       "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
 }
 
+/** Printable ASCII only, so one character is one terminal column. Use where the layout decides what is visible. */
+export function asciiField(value: string): string {
+  return JSON.stringify(value).replace(/[^\x20-\x7e]/g,
+    unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"));
+}
+
 /** Escape terminal controls without the surrounding JSON quotes. */
 export function escapeField(value: string): string {
   return quoteField(value).slice(1, -1);

@@ -41,6 +41,17 @@ absolute PATH directories outside the shared project and shared artifacts.
 The launcher ignores relative directories and linked executables that resolve
 inside those locations. It refuses to run an untrusted required tool.
 
+`llama-server` now starts in its own folder, so a planted `ggml-*.dll` in the
+project is not loaded. Use absolute paths in `CUSTOM_OC_LLAMA_FLAGS`.
+
+`cmd.exe` looks for `node.exe` in the current folder before `PATH`, which the
+launcher cannot prevent. Start `oc` from PowerShell, or run this once and open a
+new terminal:
+
+```powershell
+setx NoDefaultCurrentDirectoryInExePath 1
+```
+
 Add `"AGENTS.md"` to the existing `protectedFiles` array in
 `harness/settings/settings.json`. Preserve the other entries. This affects
 new sandbox mounts. Keep any existing sandbox until you have saved its
@@ -55,6 +66,16 @@ rules. Rules persist after a session. An older, broader grant can still apply.
 Use `sbx ls --quiet` to identify the relevant workspace and review its local
 policy when idle. Remove only grants you recognize and no longer need.
 The launcher leaves existing grants in place because other clients can share them.
+
+To replace an old grant for the whole port, close the sessions of that sandbox
+and run this command. The next `oc` adds the narrow rule again.
+
+```powershell
+sbx policy rm network --sandbox <sandbox-name> --resource localhost:8080
+```
+
+`--vision` weakens network isolation: llama-server fetches image URLs that
+sandbox code sends to it. Avoid it for projects with untrusted code.
 
 Reload the Gate plugin by restarting the affected OpenCode service when idle.
 Case-insensitive deny matching, shell review and grep review may cause more

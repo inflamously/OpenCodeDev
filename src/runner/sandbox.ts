@@ -117,25 +117,26 @@ async function waitForClient(client: childProcess.ChildProcess, args: string[]):
     const exited = once(client, "exit");
     const separator = args.indexOf("--");
     const prompt = separator !== -1 && args[separator + 1] === "run";
-    if (prompt || !process.stdout.isTTY || !process.stdin.isTTY || !client.pid) {
-        const [status] = await exited;
-        return status ?? 1;
-    }
+    const interactive = !prompt && process.stdout.isTTY && process.stdin.isTTY && client.pid;
 
-    // Console Ctrl+C can reach both processes. Give sbx time to leave its TUI before
-    // we write the final reset. On Windows even child.kill("SIGINT") kills immediately.
+    // Stay alive for the final mount review in every mode. Console Ctrl+C can reach both
+    // processes. Give sbx time to leave its TUI before we write the final reset.
+    // On Windows even child.kill("SIGINT") kills immediately.
     let force: NodeJS.Timeout | undefined;
     const interrupt = () => {
         force ??= setTimeout(() => client.kill("SIGKILL"), 1000);
     };
-    process.on("SIGINT", interrupt);
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+    for (const signal of signals) process.on(signal, interrupt);
     try {
         const [status] = await exited;
         return force ? 130 : status ?? 1;
     } finally {
         clearTimeout(force);
-        await new Promise<void>(resolve => process.stdout.write(restoreTerminal, () => resolve()));
-        process.off("SIGINT", interrupt);
+        if (interactive) {
+            await new Promise<void>(resolve => process.stdout.write(restoreTerminal, () => resolve()));
+        }
+        for (const signal of signals) process.off(signal, interrupt);
     }
 }
 
@@ -204,9 +205,10 @@ export function gitMountPath(): string {
     return join(process.cwd(), ".git");
 }
 
-/** True only for a `.git` folder: a missing `.git` or a `.git` file (worktree) has nothing to mount. */
+/** A worktree has a `.git` file. Protect it too, since changing it can redirect Git on the host. */
 export function hasGitMount(gitPath: string): boolean {
-    return mountStat(gitPath)?.isDirectory() ?? false;
+    const stat = mountStat(gitPath);
+    return stat !== undefined && (stat.isDirectory() || stat.isFile());
 }
 
 /** sbx mount spec that puts a host path read-only on top of the read/write workspace. */
@@ -233,13 +235,13 @@ function protectedPath(dir: string, relative: string) {
     return {path, stat};
 }
 
-/** The read-only `.git` mount, or none with a warning when the project has no `.git` folder. */
+/** The read-only `.git` mount, or none with a warning when the project has no `.git`. */
 function gitMountArgs(): string[] {
     const gitPath = gitMountPath();
     if (hasGitMount(gitPath)) {
         return [mountReadOnly(gitPath)];
     }
-    console.error(`No .git folder at ${gitPath}: not mounting it read-only.`);
+    console.error(`No .git at ${gitPath}: not mounting it read-only.`);
     return [];
 }
 
@@ -294,6 +296,8 @@ function mountReview(config: RunnerSettings) {
     }
     const paths = new Set([".git", "AGENTS.md", ...config.protectedFolders, ...config.protectedFiles]);
     const warned = new Set<string>();
+    // Sandbox output can leave concealed text or another character set active. Undo that first.
+    const visible = process.stderr.isTTY ? "\x1b[!p\x1b[0m" : "";
     return () => {
         for (const relative of paths) {
             if (warned.has(relative)) continue;
@@ -303,7 +307,7 @@ function mountReview(config: RunnerSettings) {
             } catch {
                 // A new symlink or an inaccessible parent also needs review. Never follow it.
             }
-            console.error(`Review ${JSON.stringify(relative)} before using it on the host. Read-only mount unverified in ${name}.`);
+            console.error(`${visible}Review ${JSON.stringify(relative)} before using it on the host. Read-only mount unverified in ${name}.`);
             warned.add(relative);
         }
     };

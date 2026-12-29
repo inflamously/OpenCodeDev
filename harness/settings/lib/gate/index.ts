@@ -3,7 +3,7 @@
 // Keep this folder dependency-free and erasable-syntax only: it runs under Node type stripping and in OpenCode.
 // engine.ts holds the pure logic; this file adds the files: gates.json and the decision log.
 
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Effect, isEffect, type Rule } from "./engine.ts";
 
@@ -77,9 +77,34 @@ export function log(entry: Omit<LogEntry, "time">): void {
   }
 }
 
+// Sandbox code can grow the log without limit. Hosts only need its end.
+const maxLogBytes = 1024 * 1024;
+
+function logTail(): string {
+  let fd: number;
+  try {
+    fd = openSync(logFile, "r");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") {
+      return "";
+    }
+    throw e;
+  }
+  try {
+    const { size } = fstatSync(fd);
+    const start = Math.max(0, size - maxLogBytes);
+    const buffer = Buffer.alloc(size - start);
+    const text = buffer.toString("utf8", 0, readSync(fd, buffer, { position: start }));
+    // The first line is probably incomplete when we skipped the beginning.
+    return start ? text.slice(text.indexOf("\n") + 1) : text;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Return the last `n` decisions, oldest first; unparsable lines are skipped. */
 export function readLog(n: number): LogEntry[] {
-  return (readIfExists(logFile) ?? "")
+  return logTail()
     .split("\n")
     .filter(Boolean)
     .slice(-n)

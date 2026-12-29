@@ -4,7 +4,7 @@ import {once} from "node:events";
 import {freemem, totalmem} from "node:os";
 import {join} from "node:path";
 import {createInterface} from "node:readline";
-import {findExecutable} from "../src/runner/executable.ts";
+import {findExecutable, trustedCwd} from "../src/runner/executable.ts";
 import {ResponseTimes, trialTimings, type Milestones} from "./measure.ts";
 
 export async function runPair(args: string[], memory: boolean, timeoutSeconds: number, revision?: string) {
@@ -101,7 +101,7 @@ function startMemoryMonitor() {
         "--query-gpu=index,memory.used",
         "--format=csv,noheader,nounits",
         "-lms", String(intervalMs),
-    ], {windowsHide: true, stdio: ["ignore", "pipe", "ignore"]}) : undefined;
+    ], {cwd: trustedCwd(monitor), windowsHide: true, stdio: ["ignore", "pipe", "ignore"]}) : undefined;
 
     const peakByDevice: Record<string, number> = {};
     gpu?.on("error", () => {}); // no readings gives a null VRAM result

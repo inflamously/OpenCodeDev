@@ -33,6 +33,30 @@ interface Verdict {
   reason?: string;
 }
 
+/** Backtrack only to the last `*`. A regular expression can take exponential time on hostile text. */
+function wildcard(pattern: string, value: string): boolean {
+  let p = 0;
+  let v = 0;
+  let star = -1;
+  let retry = 0;
+  while (v < value.length) {
+    if (pattern[p] === "*") {
+      star = p++;
+      retry = v;
+    } else if (pattern[p] === "?" || pattern[p] === value[v]) {
+      p++;
+      v++;
+    } else if (star !== -1) {
+      p = star + 1;
+      v = ++retry;
+    } else {
+      return false;
+    }
+  }
+  while (pattern[p] === "*") p++;
+  return p === pattern.length;
+}
+
 /**
  * Whole-value wildcard match with OpenCode permission semantics: `*` is any run of characters
  * (including `/`), `?` is one character. A trailing ` *` also matches the bare command
@@ -46,13 +70,7 @@ function matches(pattern: string, value: string, exact = false, ignoreCase = fal
   if (exact) {
     return pattern === value;
   }
-  const optionalArgs = pattern.endsWith(" *");
-  const suffix = optionalArgs ? "( .*)?" : "";
-  const body = (optionalArgs ? pattern.slice(0, -2) : pattern)
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replaceAll("*", ".*")
-    .replaceAll("?", ".");
-  return new RegExp(`^${body}${suffix}$`, "s").test(value);
+  return wildcard(pattern, value) || (pattern.endsWith(" *") && wildcard(pattern.slice(0, -2), value));
 }
 
 // Match explicit filenames, including quoted paths in commands. Gate sees request text,

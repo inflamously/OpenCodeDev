@@ -233,6 +233,12 @@ describe("approval limits", () => {
     assert.equal(effect(rules, "shell", "git diff HEAD~1"), "allow");
   });
 
+  it("stays fast on text built to exhaust a wildcard matcher", () => {
+    const start = performance.now();
+    assert.equal(effect([deny("read", "*a".repeat(18) + "*b")], "read", "a".repeat(100_000)), "ask");
+    assert.ok(performance.now() - start < 1000);
+  });
+
   it("requires review when grep omits its target paths", () => {
     assert.equal(effect([allow("*", "*")], "grep", "example"), "ask");
     assert.equal(effect([deny("*", "*")], "grep", "example"), "deny");

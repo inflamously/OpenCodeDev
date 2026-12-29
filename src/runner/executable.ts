@@ -1,8 +1,11 @@
 // Windows can search the current project before PATH when given a bare name.
 // Supply only canonical, absolute executables from outside sandbox-writable directories.
 import {accessSync, constants, realpathSync, statSync} from "node:fs";
-import {delimiter, isAbsolute, join, relative, sep} from "node:path";
+import {delimiter, dirname, isAbsolute, join, relative, sep} from "node:path";
 import {artifacts} from "./consts.ts";
+
+// Second layer for programs that start helpers by bare name themselves. Children inherit it.
+process.env.NoDefaultCurrentDirectoryInExePath = "1";
 
 type Program = "sbx" | "llama-server" | "nvidia-smi";
 
@@ -34,6 +37,14 @@ export function findExecutable(program: Program, searchPath = process.env.PATH ?
         }
     }
     return undefined;
+}
+
+/**
+ * Some programs also load libraries from their working directory. Official llama.cpp builds load
+ * every matching ggml-*.dll there. Never start them in the sandbox-writable project.
+ */
+export function trustedCwd(file: string): string {
+    return dirname(file);
 }
 
 export function executable(program: Program): string {
