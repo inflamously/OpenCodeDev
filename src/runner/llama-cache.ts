@@ -93,10 +93,14 @@ export function cachedModel(model: string, offline: boolean, requested?: string)
     }
 
     if (requested) {
-        throw new Error(`No complete match for --revision ${requested}. Available revisions: ${available.join(", ") || "none"}`);
+        throw new Error(
+            `No complete match for --revision ${requested}. Available revisions: ${available.join(", ") || "none"}`,
+        );
     }
     if (offline) {
-        const reason = missing ? `Missing or invalid GGUF: ${missing}.` : "No matching first shard or single GGUF found.";
+        const reason = missing
+            ? `Missing or invalid GGUF: ${missing}.`
+            : "No matching first shard or single GGUF found.";
         throw new Error(`No complete cached GGUF for ${model}. ${reason} Check ${join(repository, "snapshots")}`);
     }
     return undefined;

@@ -9,10 +9,15 @@
     "oc": "oc.ts"
   },
   "scripts": {
-    "test": "node --test \"harness/settings/lib/gate/*.spec.ts\""
+    "test": "node --test \"harness/settings/lib/gate/*.spec.ts\"",
+    "lint": "oxlint --deny-warnings",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "oxlint": "^1.100.0",
+    "prettier": "^3.10.3",
     "typescript": "^7.0.2"
   }
 }

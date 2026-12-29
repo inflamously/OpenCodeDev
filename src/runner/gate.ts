@@ -27,12 +27,14 @@ interface Plugin {
 /** sbx and OpenCode both accept -w, with different meanings on either side of --. */
 function parseLaunchArgs(args: string[]) {
     const sandbox = parseArgs({
-        args, strict: false,
+        args,
+        strict: false,
         options: {workdir: {type: "string", short: "w"}, name: {type: "string"}, detach: {type: "boolean", short: "d"}},
     }).values;
     const separator = args.indexOf("--");
     const agent = parseArgs({
-        args: separator === -1 ? [] : args.slice(separator + 1), strict: false,
+        args: separator === -1 ? [] : args.slice(separator + 1),
+        strict: false,
         options: {server: {type: "string"}, standalone: {type: "boolean"}, worktree: {type: "boolean", short: "w"}},
     }).values;
     return {sandbox, agent};
@@ -62,20 +64,35 @@ function gateTarget(workspace: string, args: string[]) {
 async function api({directory, server}: Target, operation: string, options: ApiOptions = {}) {
     const {timeout = requestTimeout, signal, sessionID} = options;
     const args = [
-        "exec", "--no-progress", "--workdir", directory, name,
-        "opencode", "api", operation, "--header", `x-opencode-directory:${encodeURIComponent(directory)}`, ...server,
+        "exec",
+        "--no-progress",
+        "--workdir",
+        directory,
+        name,
+        "opencode",
+        "api",
+        operation,
+        "--header",
+        `x-opencode-directory:${encodeURIComponent(directory)}`,
+        ...server,
     ];
     if (sessionID !== undefined) {
         args.push("--param", `sessionID=${sessionID}`);
     }
-    const {stdout} = await promisify(childProcess.execFile)(executable("sbx"), args, {timeout, signal, killSignal: "SIGKILL"});
+    const {stdout} = await promisify(childProcess.execFile)(executable("sbx"), args, {
+        timeout,
+        signal,
+        killSignal: "SIGKILL",
+    });
     return JSON.parse(stdout);
 }
 
 /** A cold OpenCode service initially lists no plugins. */
 async function gateActive(target: Target, timeout: number, signal?: AbortSignal): Promise<boolean> {
-    const response: {location?: {directory?: string}; data?: Plugin[]} =
-        await api(target, "plugin.list", {timeout, signal});
+    const response: {location?: {directory?: string}; data?: Plugin[]} = await api(target, "plugin.list", {
+        timeout,
+        signal,
+    });
     const plugins = response?.data;
     if (response?.location?.directory !== target.directory || !Array.isArray(plugins)) {
         throw new Error("Invalid OpenCode plugin list or wrong workspace");
@@ -83,10 +100,11 @@ async function gateActive(target: Target, timeout: number, signal?: AbortSignal)
     if (!plugins.length) {
         return false;
     }
-    const gate = plugins.find(plugin =>
-        plugin?.source?.type === "local" && plugin.source.path === gatePath);
+    const gate = plugins.find(plugin => plugin?.source?.type === "local" && plugin.source.path === gatePath);
     if (gate?.id !== "gate" || gate.features?.server !== true || gate.state?.status !== "active") {
-        throw new Error(`Expected an active server plugin at ${gatePath} (status: ${gate?.state?.status ?? "missing"})`);
+        throw new Error(
+            `Expected an active server plugin at ${gatePath} (status: ${gate?.state?.status ?? "missing"})`,
+        );
     }
     return true;
 }
@@ -130,7 +148,7 @@ export async function requireGate(workspace: string, args: string[]): Promise<Ta
 export async function monitorGate(target: Target, signal: AbortSignal): Promise<never> {
     while (true) {
         await sleep(checkInterval, undefined, {signal});
-        if (!await gateActive(target, requestTimeout, signal)) {
+        if (!(await gateActive(target, requestTimeout, signal))) {
             throw new Error("OpenCode no longer reports any active plugins");
         }
     }

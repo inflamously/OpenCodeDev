@@ -84,14 +84,26 @@ function fixture(t: TestContext) {
     cpSync(import.meta.dirname, join(cwd, "src/runner"), {recursive: true});
     mkdirSync(join(cwd, "harness/settings"), {recursive: true});
     writeFileSync(join(cwd, "harness/settings/llama-api-key"), "a".repeat(64), {mode: 0o600});
-    const env = {...process.env, LLAMA_API_KEY: "", LLAMA_ARG_API_KEY_FILE: "", PATH: fakeBin(t), HOME: cwd, USERPROFILE: cwd, HF_HUB_CACHE: join(cwd, "model cache"),
-        CUSTOM_OC_LLAMA_SOURCE: "auto", LLAMA_ARG_HF_FILE: "", CUSTOM_OC_LLAMA_MODEL: "fake", CUSTOM_OC_LLAMA_INPUT_CONTEXT: "1",
-        CUSTOM_OC_LLAMA_TEXT_LOAD_MODE: "", CUSTOM_OC_LLAMA_FLAGS: "-np 1 --no-mmproj --jinja"};
+    const env = {
+        ...process.env,
+        LLAMA_API_KEY: "",
+        LLAMA_ARG_API_KEY_FILE: "",
+        PATH: fakeBin(t),
+        HOME: cwd,
+        USERPROFILE: cwd,
+        HF_HUB_CACHE: join(cwd, "model cache"),
+        CUSTOM_OC_LLAMA_SOURCE: "auto",
+        LLAMA_ARG_HF_FILE: "",
+        CUSTOM_OC_LLAMA_MODEL: "fake",
+        CUSTOM_OC_LLAMA_INPUT_CONTEXT: "1",
+        CUSTOM_OC_LLAMA_TEXT_LOAD_MODE: "",
+        CUSTOM_OC_LLAMA_FLAGS: "-np 1 --no-mmproj --jinja",
+    };
     const args = ["--input-type=module", "-e", launcher];
     const start = () => spawnSync(process.execPath, args, {cwd, env, encoding: "utf8", timeout: 5000});
     const file = (name: string) => join(cwd, name);
-    const warm = (...flags: string[]) => spawnSync(process.execPath, [...args, "warm", ...flags],
-        {cwd, env, encoding: "utf8", timeout: 5000});
+    const warm = (...flags: string[]) =>
+        spawnSync(process.execPath, [...args, "warm", ...flags], {cwd, env, encoding: "utf8", timeout: 5000});
     return {start, warm, file, args, cwd, env};
 }
 
@@ -239,7 +251,7 @@ it("applies the text load mode once and respects explicit flags and vision", t =
     assert.ok(!launch().includes("--load-mode"));
 });
 
-it("uses the same model with a projector only on vision launches", (t) => {
+it("uses the same model with a projector only on vision launches", t => {
     const {start, file, env} = fixture(t);
     writeFileSync(file("ready"), "");
     for (const flags of ["-np 1 --no-mmproj --jinja", "-np 1 --jinja"]) {
@@ -257,12 +269,25 @@ it("uses the same model with a projector only on vision launches", (t) => {
     const result = start();
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(readFileSync(file("args"), "utf8")), [
-        "-hf", "fake", "-c", "1", "--port", "8080", "--host", "127.0.0.1",
-        "--api-key-file", file("harness/settings/llama-api-key"), "--alias", "local", "-np", "1", "--jinja",
+        "-hf",
+        "fake",
+        "-c",
+        "1",
+        "--port",
+        "8080",
+        "--host",
+        "127.0.0.1",
+        "--api-key-file",
+        file("harness/settings/llama-api-key"),
+        "--alias",
+        "local",
+        "-np",
+        "1",
+        "--jinja",
     ]);
 });
 
-it("stops a new server if vision was requested but no projector loaded", (t) => {
+it("stops a new server if vision was requested but no projector loaded", t => {
     const {start, file} = fixture(t);
     writeFileSync(file("ready"), "");
     writeFileSync(file("vision"), "");
@@ -273,7 +298,7 @@ it("stops a new server if vision was requested but no projector loaded", (t) => 
     assert.ok(!existsSync(file(".oc-llama-8080.lock")));
 });
 
-it("checks existing server modes without stopping or replacing the listener", (t) => {
+it("checks existing server modes without stopping or replacing the listener", t => {
     const {start, file} = fixture(t);
     for (const flag of ["listening", "ready", "vision"]) writeFileSync(file(flag), "");
     assert.match(start().stderr, /text-only mode/);
@@ -289,11 +314,13 @@ it("checks existing server modes without stopping or replacing the listener", (t
     assert.ok(!existsSync(file("stops")));
 });
 
-it("blocks a second launch before the first loader binds its port", async (t) => {
+it("blocks a second launch before the first loader binds its port", async t => {
     const {start, file, args, cwd, env} = fixture(t);
     const first = spawn(process.execPath, args, {cwd, env, timeout: 8000});
     const exited = new Promise(resolve => first.once("exit", resolve));
-    t.after(() => { first.kill(); });
+    t.after(() => {
+        first.kill();
+    });
     for (let i = 0; i < 100 && !existsSync(file("starts")); i++) {
         await sleep(25);
     }
@@ -308,7 +335,7 @@ it("blocks a second launch before the first loader binds its port", async (t) =>
     assert.ok(!existsSync(file(".oc-llama-8080.lock")));
 });
 
-it("reuses only a healthy listener and never stops another launcher's server", (t) => {
+it("reuses only a healthy listener and never stops another launcher's server", t => {
     const {start, file} = fixture(t);
     writeFileSync(file("listening"), "");
     assert.match(start().stderr, /Refusing to start another model/);
@@ -318,7 +345,7 @@ it("reuses only a healthy listener and never stops another launcher's server", (
     assert.ok(!existsSync(file("stops")));
 });
 
-it("recovers a dead owner's lock and releases it after a failed load", (t) => {
+it("recovers a dead owner's lock and releases it after a failed load", t => {
     const {start, file} = fixture(t);
     const lock = file(".oc-llama-8080.lock");
     mkdirSync(lock);
@@ -333,7 +360,11 @@ it("recovers a dead owner's lock and releases it after a failed load", (t) => {
 it("stops its server on a signal between model startup and the client", {skip: process.platform === "win32"}, t => {
     const {start, file} = fixture(t);
     writeFileSync(file("ready"), "");
-    for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+    for (const [signal, status] of [
+        ["SIGINT", 130],
+        ["SIGTERM", 143],
+        ["SIGHUP", 129],
+    ] as const) {
         writeFileSync(file("interrupt"), signal);
         const result = start();
         assert.match(result.stdout, /Still running/);

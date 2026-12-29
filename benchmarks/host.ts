@@ -97,11 +97,13 @@ function startMemoryMonitor() {
 
     // Query only device numbers and memory usage. Missing NVIDIA tools are OK.
     const monitor = findExecutable("nvidia-smi");
-    const gpu = monitor ? spawn(monitor, [
-        "--query-gpu=index,memory.used",
-        "--format=csv,noheader,nounits",
-        "-lms", String(intervalMs),
-    ], {cwd: trustedCwd(monitor), windowsHide: true, stdio: ["ignore", "pipe", "ignore"]}) : undefined;
+    const gpu = monitor
+        ? spawn(
+              monitor,
+              ["--query-gpu=index,memory.used", "--format=csv,noheader,nounits", "-lms", String(intervalMs)],
+              {cwd: trustedCwd(monitor), windowsHide: true, stdio: ["ignore", "pipe", "ignore"]},
+          )
+        : undefined;
 
     const peakByDevice: Record<string, number> = {};
     gpu?.on("error", () => {}); // no readings gives a null VRAM result

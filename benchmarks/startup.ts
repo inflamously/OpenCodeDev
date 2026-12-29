@@ -19,18 +19,22 @@ interface Config {
 }
 
 async function main() {
-    const {values} = parseArgs({options: {
-        help: {type: "boolean"},
-        history: {type: "boolean"},
-        vision: {type: "boolean", default: false},
-        memory: {type: "boolean", default: false},
-        offline: {type: "boolean", default: false},
-        revision: {type: "string"},
-        "model-timeout": {type: "string", default: "120"},
-        runs: {type: "string", default: "1"},
-    }});
+    const {values} = parseArgs({
+        options: {
+            help: {type: "boolean"},
+            history: {type: "boolean"},
+            vision: {type: "boolean", default: false},
+            memory: {type: "boolean", default: false},
+            offline: {type: "boolean", default: false},
+            revision: {type: "string"},
+            "model-timeout": {type: "string", default: "120"},
+            runs: {type: "string", default: "1"},
+        },
+    });
     if (values.help) {
-        console.log("node benchmarks/startup.ts [--history | --runs N] [--vision] [--memory] [--offline [--revision ID]] [--model-timeout SECONDS]");
+        console.log(
+            "node benchmarks/startup.ts [--history | --runs N] [--vision] [--memory] [--offline [--revision ID]] [--model-timeout SECONDS]",
+        );
         return;
     }
     if (values.revision !== undefined && (!values.revision || !values.offline || values.history || values.vision)) {
@@ -79,14 +83,26 @@ async function historyReport(config: Config) {
     return {source: "historical server log", config, summary, loads};
 }
 
-export async function liveReport(config: Config, runs: number, memory: boolean, timeoutSeconds: number, revision?: string) {
+export async function liveReport(
+    config: Config,
+    runs: number,
+    memory: boolean,
+    timeoutSeconds: number,
+    revision?: string,
+) {
     const {runPair} = await import("./host.ts");
     let cached: CachedModel | undefined;
     const args = [
-        "-p", prompt,
-        "--format", "json", "--thinking",
-        "--title", "Startup benchmark", "--archived",
-        "--model", "llamacpp/local",
+        "-p",
+        prompt,
+        "--format",
+        "json",
+        "--thinking",
+        "--title",
+        "Startup benchmark",
+        "--archived",
+        "--model",
+        "llamacpp/local",
     ];
     if (config.vision) args.unshift("--vision");
 
@@ -115,8 +131,13 @@ export async function liveReport(config: Config, runs: number, memory: boolean, 
     const flagsHash = createHash("sha256").update(llamaFlags(config.vision)).digest("hex");
     return {
         config: {
-            ...config, modelFile: cached && basename(cached.path), revision: cached?.revision,
-            flagsHash, prompt, platform: process.platform, node: process.version,
+            ...config,
+            modelFile: cached && basename(cached.path),
+            revision: cached?.revision,
+            flagsHash,
+            prompt,
+            platform: process.platform,
+            node: process.version,
         },
         firstTokenMs: {
             started: stats(started.map(result => result.firstTokenMs)),

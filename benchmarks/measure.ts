@@ -36,11 +36,14 @@ export function trialTimings(marks: Milestones, response: ResponseTimes, start: 
         server: marks.serverStart === null ? "reused" : "started",
         serverStartMs: marks.serverStart === null ? null : Math.round(marks.serverStart - start),
         modelReadyMs: Math.round(marks.modelReady - start),
-        openCodeWarmup: marks.warmupStart === null || marks.warmupEnd === null ? null : {
-            startMs: Math.round(marks.warmupStart - start),
-            endMs: Math.round(marks.warmupEnd - start),
-            result: marks.warmupResult,
-        },
+        openCodeWarmup:
+            marks.warmupStart === null || marks.warmupEnd === null
+                ? null
+                : {
+                      startMs: Math.round(marks.warmupStart - start),
+                      endMs: Math.round(marks.warmupEnd - start),
+                      result: marks.warmupResult,
+                  },
         sandboxReadyMs: Math.round(marks.sandboxReady - start),
         gateChecksMs: marks.gateChecksMs,
         gateReadyMs,

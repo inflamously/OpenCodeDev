@@ -15,23 +15,32 @@ describe("launchArgs", () => {
     it("consumes a leading --vision without passing a model command to OpenCode", () => {
         assert.deepEqual(launchArgs([]), {vision: false, runArgs: []});
         assert.deepEqual(launchArgs(["--vision"]), {vision: true, runArgs: []});
-        assert.deepEqual(launchArgs(["--vision", "-w", "docs", "--", "--continue"]).runArgs,
-            ["-w", "docs", "--", "--continue"]);
+        assert.deepEqual(launchArgs(["--vision", "-w", "docs", "--", "--continue"]).runArgs, [
+            "-w",
+            "docs",
+            "--",
+            "--continue",
+        ]);
         assert.deepEqual(launchArgs(["--", "--vision"]), {vision: false, runArgs: ["--", "--vision"]});
         assert.deepEqual(launchArgs(["-p", "--vision"]), {vision: false, runArgs: ["--", "run", "--vision"]});
     });
 
     it("forwards only the requested prompt and file options in vision mode", () => {
         for (const flag of ["-p", "--prompt"]) {
-            assert.deepEqual(launchArgs(["--vision", flag, "describe", "-f", "shot.png"]).runArgs,
-                ["--", "run", "describe", "-f", "shot.png"]);
+            assert.deepEqual(launchArgs(["--vision", flag, "describe", "-f", "shot.png"]).runArgs, [
+                "--",
+                "run",
+                "describe",
+                "-f",
+                "shot.png",
+            ]);
             assert.throws(() => launchArgs(["--vision", flag]), /Usage/);
         }
     });
 });
 
 describe("sandboxName", () => {
-    it("separates same-named projects and reuses a project through a directory alias", (t) => {
+    it("separates same-named projects and reuses a project through a directory alias", t => {
         const base = mkdtempSync(join(tmpdir(), "oc-name-"));
         t.after(() => rmSync(base, {recursive: true, force: true}));
         const first = join(base, "one", "app");
@@ -47,7 +56,7 @@ describe("sandboxName", () => {
         assert.equal(name, sandboxName(process.cwd()));
     });
 
-    it("keeps long and non-ASCII folder names within sbx naming limits", (t) => {
+    it("keeps long and non-ASCII folder names within sbx naming limits", t => {
         const base = mkdtempSync(join(tmpdir(), "oc-name-"));
         t.after(() => rmSync(base, {recursive: true, force: true}));
         for (const folder of ["My Project_v2.0", "測試", "test".repeat(20)]) {
@@ -73,36 +82,40 @@ describe("sandboxExists", () => {
     it("stops before invoking sbx when PATH only names the project", t => {
         mockPath(t);
         process.env.PATH = process.cwd();
-        const spawn = t.mock.method(childProcess, "spawnSync", () => { throw new Error("unexpected process"); });
+        const spawn = t.mock.method(childProcess, "spawnSync", () => {
+            throw new Error("unexpected process");
+        });
         assert.throws(sandboxExists, /Cannot find a trusted sbx/);
         assert.equal(spawn.mock.callCount(), 0);
     });
 
-    it("requests only names and matches a full line with Windows line endings", (t) => {
+    it("requests only names and matches a full line with Windows line endings", t => {
         mockPath(t);
         const spawn = t.mock.method(childProcess, "spawnSync", () => ({
-            status: 0, stdout: `other\r\n${name}\r\n`,
+            status: 0,
+            stdout: `other\r\n${name}\r\n`,
         }));
         assert.equal(sandboxExists(), true);
         const path = join(process.env.PATH!, process.platform === "win32" ? "sbx.exe" : "sbx");
         assert.deepEqual(spawn.mock.calls[0]?.arguments.slice(0, 2), [path, ["ls", "--quiet"]]);
     });
 
-    it("ignores partial matches and folder-only legacy names", (t) => {
+    it("ignores partial matches and folder-only legacy names", t => {
         mockPath(t);
         t.mock.method(childProcess, "spawnSync", () => ({
-            status: 0, stdout: `${name}-other\nother-${name}\nopencode-app\n`,
+            status: 0,
+            stdout: `${name}-other\nother-${name}\nopencode-app\n`,
         }));
         assert.equal(sandboxExists(), false);
     });
 
-    it("rejects unsuccessful discovery even if it printed a matching name", (t) => {
+    it("rejects unsuccessful discovery even if it printed a matching name", t => {
         mockPath(t);
         t.mock.method(childProcess, "spawnSync", () => ({status: 9, stdout: name}));
         assert.throws(sandboxExists, /sbx ls failed.*9/);
     });
 
-    it("reports startup errors when sbx cannot run", (t) => {
+    it("reports startup errors when sbx cannot run", t => {
         mockPath(t);
         t.mock.method(childProcess, "spawnSync", () => ({error: new Error("ENOENT")}));
         assert.throws(sandboxExists, /sbx ls failed.*ENOENT/);
@@ -134,7 +147,7 @@ describe("mountReadOnly", () => {
 describe("hostPathMountArgs", () => {
     const paths = {protectedFolders: [".vscode", ".idea"], protectedFiles: ["CLAUDE.md", ".mcp.json"]};
 
-    it("does not create or mount paths omitted from the settings", (t) => {
+    it("does not create or mount paths omitted from the settings", t => {
         const dir = mkdtempSync(join(tmpdir(), "oc-host-"));
         t.after(() => rmSync(dir, {recursive: true, force: true}));
         writeFileSync(join(dir, "CLAUDE.md"), "");
@@ -142,7 +155,7 @@ describe("hostPathMountArgs", () => {
         assert.equal(existsSync(join(dir, ".claude")), false);
     });
 
-    it("mounts existing folders read-only and leaves missing folders absent", (t) => {
+    it("mounts existing folders read-only and leaves missing folders absent", t => {
         const dir = mkdtempSync(join(tmpdir(), "oc-host-"));
         t.after(() => rmSync(dir, {recursive: true, force: true}));
         mkdirSync(join(dir, ".vscode"));
@@ -170,14 +183,18 @@ describe("hostPathMountArgs", () => {
     it("skips missing nested paths without creating their parents", () => {
         const dir = mkdtempSync(join(tmpdir(), "oc-host-"));
         writeFileSync(join(dir, "lefthook.yml"), "");
-        assert.deepEqual(hostPathMountArgs(dir, {
-            protectedFolders: ["tools/hooks"], protectedFiles: ["lefthook.yml", "missing.yml"],
-        }), [mountReadOnly(join(dir, "lefthook.yml"))]);
+        assert.deepEqual(
+            hostPathMountArgs(dir, {
+                protectedFolders: ["tools/hooks"],
+                protectedFiles: ["lefthook.yml", "missing.yml"],
+            }),
+            [mountReadOnly(join(dir, "lefthook.yml"))],
+        );
         assert.equal(existsSync(join(dir, "tools")), false);
         assert.equal(existsSync(join(dir, "missing.yml")), false);
     });
 
-    it("refuses linked folders before mounting anything through them", (t) => {
+    it("refuses linked folders before mounting anything through them", t => {
         const base = mkdtempSync(join(tmpdir(), "oc-links-"));
         t.after(() => rmSync(base, {recursive: true, force: true}));
         const dir = join(base, "project");
@@ -191,7 +208,8 @@ describe("hostPathMountArgs", () => {
             {protectedFolders: ["tools"], protectedFiles: []},
             {protectedFolders: ["tools/hooks"], protectedFiles: []},
             {protectedFolders: [], protectedFiles: ["tools/config"]},
-        ]) assert.throws(() => hostPathMountArgs(dir, paths), /tools/);
+        ])
+            assert.throws(() => hostPathMountArgs(dir, paths), /tools/);
         assert.equal(existsSync(join(outside, "hooks")), false);
     });
 });
@@ -300,38 +318,79 @@ describe("sandbox setup", () => {
 
         const bin = fakeBin(t);
         const id = sandboxName(project);
-        const policy = ["policy", "allow", "network", "--sandbox", id, "localhost:8080",
-            "--method", "POST", "--path", "/v1/chat/completions"];
+        const policy = [
+            "policy",
+            "allow",
+            "network",
+            "--sandbox",
+            id,
+            "localhost:8080",
+            "--method",
+            "POST",
+            "--path",
+            "/v1/chat/completions",
+        ];
         const directory = asSandboxPath(project);
-        const probe = ["exec", "--no-progress", "--workdir", directory, id,
-            "opencode", "api", "plugin.list", "--header", `x-opencode-directory:${encodeURIComponent(directory)}`];
+        const probe = [
+            "exec",
+            "--no-progress",
+            "--workdir",
+            directory,
+            id,
+            "opencode",
+            "api",
+            "plugin.list",
+            "--header",
+            `x-opencode-directory:${encodeURIComponent(directory)}`,
+        ];
         const active = {
-            id: "gate", source: {type: "local", path: "/home/agent/custom-oc/plugins/gate"},
-            features: {server: true}, state: {status: "active"},
+            id: "gate",
+            source: {type: "local", path: "/home/agent/custom-oc/plugins/gate"},
+            features: {server: true},
+            state: {status: "active"},
         };
         const ready = {location: {directory}, data: [active]};
         const launch = ["run", "--name", id];
 
         function start(overrides: StartOptions = {}) {
             const options = JSON.stringify({
-                existing: true, policyStatus: 0, replies: [ok(ready)], args: [], exitStatus: 0, ...overrides,
+                existing: true,
+                policyStatus: 0,
+                replies: [ok(ready)],
+                args: [],
+                exitStatus: 0,
+                ...overrides,
             });
-            const result = childProcess.spawnSync(process.execPath, ["--input-type=module", "-e", fakeClient, options], {
-                cwd: project, env: {...process.env, PATH: bin, HOME: home, USERPROFILE: home}, encoding: "utf8", timeout: 8000,
-            });
-            const calls: string[][] = result.stdout.split("\n").filter(line => line.startsWith("[")).map(line => JSON.parse(line));
+            const result = childProcess.spawnSync(
+                process.execPath,
+                ["--input-type=module", "-e", fakeClient, options],
+                {
+                    cwd: project,
+                    env: {...process.env, PATH: bin, HOME: home, USERPROFILE: home},
+                    encoding: "utf8",
+                    timeout: 8000,
+                },
+            );
+            const calls: string[][] = result.stdout
+                .split("\n")
+                .filter(line => line.startsWith("["))
+                .map(line => JSON.parse(line));
             return {status: result.status, stdout: result.stdout, stderr: result.stderr, calls};
         }
         return {project, settings, artifacts, id, policy, probe, active, ready, launch, start};
     }
 
-    it("shares the project directly and overlays Git, settings and configured paths read-only", (t) => {
+    it("shares the project directly and overlays Git, settings and configured paths read-only", t => {
         const {project, settings, artifacts, id, policy, probe, launch, start} = fixture(t);
         mkdirSync(join(project, "tools", "hooks"), {recursive: true});
         writeFileSync(join(project, "config.json"), "{}");
-        writeFileSync(join(settings, "settings.json"), JSON.stringify({
-            protectedFolders: ["tools/hooks", ".claude"], protectedFiles: ["config.json", "missing.json"],
-        }));
+        writeFileSync(
+            join(settings, "settings.json"),
+            JSON.stringify({
+                protectedFolders: ["tools/hooks", ".claude"],
+                protectedFiles: ["config.json", "missing.json"],
+            }),
+        );
 
         const result = start({existing: false});
         assert.equal(result.status, 0, result.stderr);
@@ -354,7 +413,7 @@ describe("sandbox setup", () => {
         assert.ok(!existsSync(join(project, "missing.json")));
     });
 
-    it("keeps the original mounts on reuse until the sandbox is recreated", (t) => {
+    it("keeps the original mounts on reuse until the sandbox is recreated", t => {
         const {project, settings, policy, probe, launch, start} = fixture(t);
         const config = join(settings, "settings.json");
         const file = join(project, "later.json");
@@ -393,7 +452,11 @@ describe("sandbox setup", () => {
     it("reviews new host files after an interrupted prompt", t => {
         const {start, project} = fixture(t);
         assert.equal(start({existing: false}).status, 0);
-        for (const [interrupt, status] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+        for (const [interrupt, status] of [
+            ["SIGINT", 130],
+            ["SIGTERM", 143],
+            ["SIGHUP", 129],
+        ] as const) {
             const result = start({args: ["--", "run", "sample"], plantConfig: true, interrupt});
             assert.equal(result.status, status, result.stderr);
             assert.match(result.stderr, /AGENTS.md.*mount unverified/);
@@ -425,12 +488,15 @@ describe("sandbox setup", () => {
         assert.ok(!result.stdout.includes("\x1b"));
     });
 
-    it("requests only llama-server on creation and reuse, stopping on policy errors", (t) => {
+    it("requests only llama-server on creation and reuse, stopping on policy errors", t => {
         const {id, policy, probe, launch, start} = fixture(t);
         const first = start({existing: false, policyStatus: 7});
         assert.equal(first.status, 7, first.stderr);
         assert.ok(first.stderr.includes(id));
-        assert.deepEqual(first.calls.map(args => args[0]), ["ls", "create", "policy"]);
+        assert.deepEqual(
+            first.calls.map(args => args[0]),
+            ["ls", "create", "policy"],
+        );
         assert.deepEqual(first.calls[2], policy);
 
         const failed = start({policyStatus: null});
@@ -442,7 +508,7 @@ describe("sandbox setup", () => {
         assert.deepEqual(retry.calls, [["ls", "--quiet"], policy, probe, launch]);
     });
 
-    it("waits for the project plugin to activate before forwarding a prompt", (t) => {
+    it("waits for the project plugin to activate before forwarding a prompt", t => {
         const {policy, probe, ready, launch, start} = fixture(t);
         const args = ["--", "run", "read the sample"];
         const result = start({args, replies: [ok({...ready, data: []}), ok(ready)]});
@@ -450,7 +516,7 @@ describe("sandbox setup", () => {
         assert.deepEqual(result.calls, [["ls", "--quiet"], policy, probe, probe, [...launch, ...args]]);
     });
 
-    it("checks the selected working directory and server before launching", (t) => {
+    it("checks the selected working directory and server before launching", t => {
         const {probe, ready, launch, start} = fixture(t);
         const directory = ready.location.directory + "/my folder";
         const server = ["--server", "http://localhost:5555"];
@@ -459,10 +525,13 @@ describe("sandbox setup", () => {
         assert.equal(result.status, 0, result.stderr);
         probe[3] = directory;
         probe[probe.length - 1] = `x-opencode-directory:${encodeURIComponent(directory)}`;
-        assert.deepEqual(result.calls.slice(-2), [[...probe, ...server], [...launch, ...args]]);
+        assert.deepEqual(result.calls.slice(-2), [
+            [...probe, ...server],
+            [...launch, ...args],
+        ]);
     });
 
-    it("refuses a session that would skip the checked service or workspace", (t) => {
+    it("refuses a session that would skip the checked service or workspace", t => {
         const {policy, start} = fixture(t);
         for (const args of [["--", "--standalone"], ["--", "run", "sample", "-w"], ["--name=another"], ["--detach"]]) {
             const result = start({args, replies: []});
@@ -472,10 +541,12 @@ describe("sandbox setup", () => {
         }
     });
 
-    it("stops a running client on Gate loss and interrupts only work in the affected directory", (t) => {
+    it("stops a running client on Gate loss and interrupts only work in the affected directory", t => {
         const {probe, ready, launch, start} = fixture(t);
         const replies = [
-            ready, ready, {...ready, data: []},
+            ready,
+            ready,
+            {...ready, data: []},
             {data: {current: {}, other: {}}},
             {data: {location: ready.location}},
             {data: {location: {directory: "/another-project"}}},
@@ -485,15 +556,18 @@ describe("sandbox setup", () => {
         assert.equal(result.status, 1, result.stderr);
         assert.ok(result.stderr.includes("Gate check failed"));
         assert.deepEqual(result.calls.slice(2, 7), [probe, launch, probe, probe, ["kill"]]);
-        assert.deepEqual(result.calls.slice(7).map(args => [args[7], ...args.slice(10)]), [
-            ["session.active"],
-            ["session.get", "--param", "sessionID=current"],
-            ["session.get", "--param", "sessionID=other"],
-            ["session.interrupt", "--param", "sessionID=current"],
-        ]);
+        assert.deepEqual(
+            result.calls.slice(7).map(args => [args[7], ...args.slice(10)]),
+            [
+                ["session.active"],
+                ["session.get", "--param", "sessionID=current"],
+                ["session.get", "--param", "sessionID=other"],
+                ["session.interrupt", "--param", "sessionID=current"],
+            ],
+        );
     });
 
-    it("fails closed and warns if the service becomes unreachable during a prompt", (t) => {
+    it("fails closed and warns if the service becomes unreachable during a prompt", t => {
         const {start} = fixture(t);
         const result = start({args: ["--", "run", "sample"], exitStatus: null});
         assert.equal(result.status, 1);
@@ -501,7 +575,7 @@ describe("sandbox setup", () => {
         assert.ok(result.stderr.includes("Could not confirm OpenCode stopped work"));
     });
 
-    it("stops monitoring on normal client exit and preserves the exit status", (t) => {
+    it("stops monitoring on normal client exit and preserves the exit status", t => {
         const {probe, launch, start} = fixture(t);
         const result = start({exitStatus: 7});
         assert.equal(result.status, 7, result.stderr);
@@ -509,7 +583,7 @@ describe("sandbox setup", () => {
         assert.ok(!result.stdout.includes("\x1b"));
     });
 
-    it("disables mouse and focus reports after normal exit, Ctrl+C and Gate loss", (t) => {
+    it("disables mouse and focus reports after normal exit, Ctrl+C and Gate loss", t => {
         const {start} = fixture(t);
         const normal = start({tty: true, exitStatus: 7});
         assert.equal(normal.status, 7, normal.stderr);
@@ -527,14 +601,14 @@ describe("sandbox setup", () => {
         }
     });
 
-    it("keeps terminal controls out of prompt output even on a TTY", (t) => {
+    it("keeps terminal controls out of prompt output even on a TTY", t => {
         const {start} = fixture(t);
         const result = start({tty: true, args: ["--", "run", "sample"]});
         assert.equal(result.status, 0, result.stderr);
         assert.ok(!result.stdout.includes("\x1b"));
     });
 
-    it("stops before launch on missing, failed, unrelated or unverifiable plugins", (t) => {
+    it("stops before launch on missing, failed, unrelated or unverifiable plugins", t => {
         const {policy, probe, active, ready, start} = fixture(t);
         for (const reply of [
             {...ready, data: [{...active, id: "other"}]},
@@ -549,7 +623,10 @@ describe("sandbox setup", () => {
             assert.ok(result.stderr.includes("Gate check failed"));
             assert.deepEqual(result.calls, [["ls", "--quiet"], policy, probe]);
         }
-        for (const error of [{status: 1, stdout: JSON.stringify(ready)}, {status: 0, stdout: "invalid"}]) {
+        for (const error of [
+            {status: 1, stdout: JSON.stringify(ready)},
+            {status: 0, stdout: "invalid"},
+        ]) {
             const result = start({args: ["--", "run", "sample"], replies: [error]});
             assert.equal(result.status, 1);
             assert.deepEqual(result.calls, [["ls", "--quiet"], policy, probe]);
@@ -575,7 +652,7 @@ describe("hasGitMount", () => {
         assert.equal(hasGitMount(join(dir, "missing", ".git")), false);
     });
 
-    it("refuses a linked .git directory", (t) => {
+    it("refuses a linked .git directory", t => {
         const link = join(dir, ".git");
         const target = join(dir, "target");
         mkdirSync(target);

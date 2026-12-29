@@ -1,0 +1,8 @@
+{
+    "$schema": "./node_modules/oxlint/configuration_schema.json",
+    "categories": {"correctness": "error"},
+    "rules": {
+        // Terminal escapes and hostile input are matched on purpose.
+        "no-control-regex": "off"
+    }
+}

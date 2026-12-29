@@ -85,8 +85,18 @@ export function ensureSandbox(config = loadSettings()): void {
 /** Grant access only once the server has passed its health and mode checks. */
 export function allowModelAccess(): void {
     // This provider uses the OpenAI chat endpoint. Do not grant the whole port.
-    const allowed = sbx(["policy", "allow", "network", "--sandbox", name, llamaHost,
-        "--method", "POST", "--path", "/v1/chat/completions"]);
+    const allowed = sbx([
+        "policy",
+        "allow",
+        "network",
+        "--sandbox",
+        name,
+        llamaHost,
+        "--method",
+        "POST",
+        "--path",
+        "/v1/chat/completions",
+    ]);
     if (allowed.status !== 0) {
         console.error(`Could not allow llama-server at ${llamaHost} for ${name}.`);
         process.exit(allowed.status);
@@ -114,7 +124,11 @@ const restoreTerminal = [
     "\x1b[0m\x1b[?25h", // normal attributes and visible cursor
 ].join("");
 
-async function waitForClient(client: childProcess.ChildProcess, args: string[], onInterrupt: () => void): Promise<number> {
+async function waitForClient(
+    client: childProcess.ChildProcess,
+    args: string[],
+    onInterrupt: () => void,
+): Promise<number> {
     const exited = once(client, "exit");
     const separator = args.indexOf("--");
     const prompt = separator !== -1 && args[separator + 1] === "run";
@@ -180,8 +194,9 @@ async function runWithGate(args: string[]): Promise<number> {
         if (!controller.signal.aborted) await sleep(50);
         if (controller.signal.aborted) return await exited;
         const stopped = stopClient(client, exited);
-        const interrupted = interruptWorkspace(target).catch(failure =>
-            `Could not confirm OpenCode stopped work in ${target.directory}. ${failure}`);
+        const interrupted = interruptWorkspace(target).catch(
+            failure => `Could not confirm OpenCode stopped work in ${target.directory}. ${failure}`,
+        );
         // Wait for the client to restore the terminal before printing the failure.
         await stopped;
         console.error(`Gate check failed in ${name}. Stopped the OpenCode client. ${error}`);
@@ -262,10 +277,7 @@ function gitMountArgs(): string[] {
 }
 
 /** Read-only mounts for existing workspace paths listed in settings.json. */
-export function hostPathMountArgs(
-    dir: string,
-    {protectedFolders, protectedFiles}: RunnerSettings,
-): string[] {
+export function hostPathMountArgs(dir: string, {protectedFolders, protectedFiles}: RunnerSettings): string[] {
     const mounts: string[] = [];
     for (const folder of protectedFolders) {
         const {path, stat} = protectedPath(dir, folder);
@@ -308,7 +320,9 @@ function mountReview(config: RunnerSettings) {
         if (!Array.isArray(saved) || !saved.every(item => typeof item === "string")) throw new Error();
         mounted = new Set(saved);
     } catch {
-        console.error(`Cannot verify original read-only mounts for ${name}. Review existing paths before trusting them.`);
+        console.error(
+            `Cannot verify original read-only mounts for ${name}. Review existing paths before trusting them.`,
+        );
     }
     const paths = new Set([".git", "AGENTS.md", ...config.protectedFolders, ...config.protectedFiles]);
     const warned = new Set<string>();
@@ -323,7 +337,9 @@ function mountReview(config: RunnerSettings) {
             } catch {
                 // A new symlink or an inaccessible parent also needs review. Never follow it.
             }
-            console.error(`${visible}Review ${JSON.stringify(relative)} before using it on the host. Read-only mount unverified in ${name}.`);
+            console.error(
+                `${visible}Review ${JSON.stringify(relative)} before using it on the host. Read-only mount unverified in ${name}.`,
+            );
             warned.add(relative);
         }
     };
@@ -331,15 +347,21 @@ function mountReview(config: RunnerSettings) {
 
 function buildSbxArgs(config: RunnerSettings): string[] {
     return [
-        "create", "opencode", "--name", name,
-        "-e", "OPENCODE_CONFIG=/home/agent/custom-oc/opencode.config.jsonc",
-        "-e", `UV_PROJECT_ENVIRONMENT=${sandboxVenv}`, ".",
+        "create",
+        "opencode",
+        "--name",
+        name,
+        "-e",
+        "OPENCODE_CONFIG=/home/agent/custom-oc/opencode.config.jsonc",
+        "-e",
+        `UV_PROJECT_ENVIRONMENT=${sandboxVenv}`,
+        ".",
         `${join(settings, "agents")}:/home/agent/.config/opencode/agents:ro`,
         `${settings}:/home/agent/custom-oc:ro`,
         `${artifacts}:/home/agent/artifacts`,
         ...gitMountArgs(),
         ...hostPathMountArgs(process.cwd(), config),
-    ]
+    ];
 }
 
 /** Run the sbx CLI synchronously, inheriting stdio. */
@@ -347,9 +369,9 @@ function sbx(args: string[]) {
     const process = childProcess.spawnSync(executable("sbx"), args, {stdio: "inherit", encoding: "utf8"});
 
     return {
-        kind: 'sync',
+        kind: "sync",
         process,
         pid: process.pid,
-        status: process.status ?? 1
+        status: process.status ?? 1,
     } satisfies OcProcessInstance;
 }

@@ -24,8 +24,12 @@ function parsePath(path: string): string {
     const clean = posix.normalize(path).replace(patterns.trailingSlash, "");
     const parts = clean.split("/");
     // Check '..' before normalization. Windows also strips trailing dots and spaces.
-    if (patterns.invalidPathChar.test(path) || path.split("/").includes("..") || posix.isAbsolute(path)
-        || parts.some(part => patterns.trailingDotOrSpace.test(part))) {
+    if (
+        patterns.invalidPathChar.test(path) ||
+        path.split("/").includes("..") ||
+        posix.isAbsolute(path) ||
+        parts.some(part => patterns.trailingDotOrSpace.test(part))
+    ) {
         throw new Error(`"${path}" must be a path inside the project, relative and with forward slashes`);
     }
     if (parts[0]!.toLowerCase() === ".git") {
@@ -46,7 +50,7 @@ export function parseSettings(text: string): RunnerSettings {
         if (Object.hasOwn(data, key)) {
             values = (data as Record<string, unknown>)[key];
         }
-        if (!Array.isArray(values) || !values.every((v) => typeof v === "string")) {
+        if (!Array.isArray(values) || !values.every(v => typeof v === "string")) {
             throw new Error(`"${key}" must be a list of strings`);
         }
         return [...new Set(values.map(parsePath))];

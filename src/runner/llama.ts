@@ -28,7 +28,10 @@ interface StartupOptions {
 }
 
 export async function ensureModelService(
-    vision = false, modelTimeoutMs?: number, revision?: string, whileLoading?: WhileLoading,
+    vision = false,
+    modelTimeoutMs?: number,
+    revision?: string,
+    whileLoading?: WhileLoading,
 ): Promise<"started" | "reused"> {
     const child = await startIfNeeded(vision, {modelTimeoutMs, revision, whileLoading});
     return child ? "started" : "reused";
@@ -36,11 +39,14 @@ export async function ensureModelService(
 
 /** Keep ownership in this terminal. Other oc processes still run the normal sandbox and Gate checks. */
 export async function warmModel(args: string[]): Promise<number> {
-    const {values} = parseArgs({args, options: {
-        vision: {type: "boolean", default: false},
-        "idle-seconds": {type: "string"},
-        help: {type: "boolean", short: "h"},
-    }});
+    const {values} = parseArgs({
+        args,
+        options: {
+            vision: {type: "boolean", default: false},
+            "idle-seconds": {type: "string"},
+            help: {type: "boolean", short: "h"},
+        },
+    });
     if (values.help) {
         console.log("Usage: oc warm [--vision] [--idle-seconds N]");
         console.log("Keep this terminal open and run oc in another. Ctrl+C stops the server.");
@@ -54,11 +60,15 @@ export async function warmModel(args: string[]): Promise<number> {
     }
     const child = await startIfNeeded(values.vision, {warm: {idleSeconds}});
     if (!child) {
-        console.log(`Port ${port} already has a healthy server. Its owner still controls its lifetime and idle settings.`);
+        console.log(
+            `Port ${port} already has a healthy server. Its owner still controls its lifetime and idle settings.`,
+        );
         return 0;
     }
 
-    console.log(`Model ready. Run oc${values.vision ? " --vision" : ""} in another terminal. Ctrl+C here stops the server.`);
+    console.log(
+        `Model ready. Run oc${values.vision ? " --vision" : ""} in another terminal. Ctrl+C here stops the server.`,
+    );
     if (idleSeconds) console.log(`llama-server will sleep after ${idleSeconds} idle seconds and reload on demand.`);
     return waitForShutdown(child);
 }
@@ -102,9 +112,7 @@ async function startIfNeeded(vision: boolean, options: StartupOptions): Promise<
 }
 
 /** A failure on either side cancels the other wait. The model timeout only covers its health check. */
-async function finishStartup(
-    child: ChildProcess, vision: boolean, timeoutMs?: number, whileLoading?: WhileLoading,
-) {
+async function finishStartup(child: ChildProcess, vision: boolean, timeoutMs?: number, whileLoading?: WhileLoading) {
     const controller = new AbortController();
     const abort = () => controller.abort();
     process.once("exit", abort);
@@ -138,7 +146,7 @@ export async function existingServerReady(vision: boolean): Promise<boolean> {
     } finally {
         socket.destroy();
     }
-    if (!await checkServiceHealth()) {
+    if (!(await checkServiceHealth())) {
         throw new Error(`Port ${port} is in use but /health is not ready. Refusing to start another model.`);
     }
     await checkMode(vision, true);
@@ -156,9 +164,13 @@ async function checkMode(vision: boolean, existing: boolean): Promise<void> {
     if (enabled === vision) return;
     if (existing) {
         const mode = enabled ? "vision" : "text-only";
-        throw new Error(`llama-server on port ${port} is in ${mode} mode. Close the owning session or stop that server, then retry ${vision ? "oc --vision" : "oc"}.`);
+        throw new Error(
+            `llama-server on port ${port} is in ${mode} mode. Close the owning session or stop that server, then retry ${vision ? "oc --vision" : "oc"}.`,
+        );
     }
-    throw new Error(`llama-server started without vision. Check for a compatible mmproj in the model repository and see ${logPath}.`);
+    throw new Error(
+        `llama-server started without vision. Check for a compatible mmproj in the model repository and see ${logPath}.`,
+    );
 }
 
 /** Resolve true if llama-server's /health endpoint reports ok. */
@@ -185,9 +197,14 @@ function llamaArgs(vision: boolean, revision?: string) {
     }
 
     const flags = (llamaFlags(vision).match(/\S+/g) ?? []).filter(flag => flag !== "--no-mmproj");
-    if (flags.some(flag => /^--(?:api[-_]key(?:[-_]file)?|host|port)(?:=|$)/.test(flag)) ||
-        process.env.LLAMA_API_KEY || process.env.LLAMA_ARG_API_KEY_FILE) {
-        throw new Error("oc manages the llama API key and loopback address. Remove conflicting llama flags or key variables.");
+    if (
+        flags.some(flag => /^--(?:api[-_]key(?:[-_]file)?|host|port)(?:=|$)/.test(flag)) ||
+        process.env.LLAMA_API_KEY ||
+        process.env.LLAMA_ARG_API_KEY_FILE
+    ) {
+        throw new Error(
+            "oc manages the llama API key and loopback address. Remove conflicting llama flags or key variables.",
+        );
     }
     if (!vision) flags.push("--no-mmproj");
 
@@ -198,11 +215,16 @@ function llamaArgs(vision: boolean, revision?: string) {
     const cached = useCache ? cachedModel(model, flags.includes("--offline"), revision) : undefined;
     const args = [
         ...(cached ? ["-m", cached.path] : ["-hf", model]),
-        "-c", env_flag(envKeys.inputContext),
-        "--port", String(port),
-        "--host", host,
-        "--api-key-file", ensureKeyFile(),
-        "--alias", "local",
+        "-c",
+        env_flag(envKeys.inputContext),
+        "--port",
+        String(port),
+        "--host",
+        host,
+        "--api-key-file",
+        ensureKeyFile(),
+        "--alias",
+        "local",
         ...flags,
     ];
     return {args, cached};
@@ -242,10 +264,16 @@ async function startLlama(vision: boolean, options: StartupOptions): Promise<Chi
 /** A signal without a handler skips exit hooks and would leave the server holding GPU memory. */
 function stopWithLauncher(child: ChildProcess): void {
     const stop = () => child.kill();
-    const handlers = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map(signal => [signal, () => {
-        // Step aside while the client, oc warm or a benchmark handles its own shutdown.
-        if (process.listenerCount(signal) === 1) process.exit(128 + constants.signals[signal]);
-    }] as const);
+    const handlers = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map(
+        signal =>
+            [
+                signal,
+                () => {
+                    // Step aside while the client, oc warm or a benchmark handles its own shutdown.
+                    if (process.listenerCount(signal) === 1) process.exit(128 + constants.signals[signal]);
+                },
+            ] as const,
+    );
     process.once("exit", stop);
     for (const [signal, handler] of handlers) process.on(signal, handler);
     child.once("exit", () => {
@@ -263,7 +291,7 @@ async function waitUntilHealthy(child: ChildProcess, signal: AbortSignal, timeou
     const log = openSync(logPath, "r");
     try {
         let offset = fstatSync(log).size;
-        while (!await checkServiceHealth(Math.min(3000, remaining()), signal)) {
+        while (!(await checkServiceHealth(Math.min(3000, remaining()), signal))) {
             signal.throwIfAborted();
             offset = printNew(log, offset);
             const exit = child.exitCode ?? child.signalCode;

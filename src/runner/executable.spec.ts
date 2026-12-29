@@ -10,8 +10,10 @@ it("ignores workspace and relative PATH entries even when they come first", t =>
     const trusted = fakeBin(t);
     const search = ["", ".", "bin", workspace, '"' + trusted + '"'].join(delimiter);
     for (const program of ["sbx", "llama-server", "nvidia-smi"] as const) {
-        assert.equal(findExecutable(program, search, workspace),
-            join(trusted, program + (process.platform === "win32" ? ".exe" : "")));
+        assert.equal(
+            findExecutable(program, search, workspace),
+            join(trusted, program + (process.platform === "win32" ? ".exe" : "")),
+        );
         assert.equal(findExecutable(program, workspace, workspace), undefined);
     }
 });

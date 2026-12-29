@@ -1,17 +1,11 @@
 {
-  "protectedFolders": [
-    ".claude",
-    ".vscode",
-    ".idea",
-    ".husky",
-    ".opencode"
-  ],
-  "protectedFiles": [
-    "AGENTS.md",
-    "CLAUDE.md",
-    ".mcp.json",
-    "opencode.json",
-    "opencode.jsonc",
-    ".pre-commit-config.yaml"
-  ]
+    "protectedFolders": [".claude", ".vscode", ".idea", ".husky", ".opencode"],
+    "protectedFiles": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        ".mcp.json",
+        "opencode.json",
+        "opencode.jsonc",
+        ".pre-commit-config.yaml"
+    ]
 }

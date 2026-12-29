@@ -13,13 +13,18 @@ const empty = {protectedFolders: [], protectedFiles: []};
 
 describe("parseSettings", () => {
     it("normalizes and deduplicates protected paths", () => {
-        assert.deepEqual(parseSettings(JSON.stringify({
-            protectedFolders: [".zed/", "./tools/hooks", ".zed"],
-            protectedFiles: ["lefthook.yml", "./lefthook.yml"],
-        })), {
-            protectedFolders: [".zed", "tools/hooks"],
-            protectedFiles: ["lefthook.yml"],
-        });
+        assert.deepEqual(
+            parseSettings(
+                JSON.stringify({
+                    protectedFolders: [".zed/", "./tools/hooks", ".zed"],
+                    protectedFiles: ["lefthook.yml", "./lefthook.yml"],
+                }),
+            ),
+            {
+                protectedFolders: [".zed", "tools/hooks"],
+                protectedFiles: ["lefthook.yml"],
+            },
+        );
     });
 
     it("leaves protected paths empty when lists are empty or missing", () => {
@@ -29,8 +34,14 @@ describe("parseSettings", () => {
 
     it("rejects broken JSON and wrong types", () => {
         for (const text of [
-            "", "{", "[]", "null", '{"protectedFiles": [1]}', '{"protectedFolders": ".zed"}',
-            '{"protectedFolders": null}', '{"protectedFiles": null}',
+            "",
+            "{",
+            "[]",
+            "null",
+            '{"protectedFiles": [1]}',
+            '{"protectedFolders": ".zed"}',
+            '{"protectedFolders": null}',
+            '{"protectedFiles": null}',
         ]) {
             assert.throws(() => parseSettings(text), Error, text);
         }
@@ -38,13 +49,29 @@ describe("parseSettings", () => {
 
     it("ignores unknown keys without losing protected paths", () => {
         assert.deepEqual(parseSettings('{"extra":true,"protectedFolders":["tools"]}'), {
-            protectedFolders: ["tools"], protectedFiles: [],
+            protectedFolders: ["tools"],
+            protectedFiles: [],
         });
     });
 
     it("rejects paths outside the project, and .git", () => {
-        for (const path of ["", ".", "..", "../x", "a/../x", "a/../../x", "/etc", "C:\\x", "C:x", "a\\b",
-            ".git", ".GIT/hooks", ".git./hooks", ".. /x", "a\0b"]) {
+        for (const path of [
+            "",
+            ".",
+            "..",
+            "../x",
+            "a/../x",
+            "a/../../x",
+            "/etc",
+            "C:\\x",
+            "C:x",
+            "a\\b",
+            ".git",
+            ".GIT/hooks",
+            ".git./hooks",
+            ".. /x",
+            "a\0b",
+        ]) {
             for (const key of ["protectedFolders", "protectedFiles"]) {
                 assert.throws(() => parseSettings(JSON.stringify({[key]: [path]})), Error, `${key} ${path}`);
             }

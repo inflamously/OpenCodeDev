@@ -1,0 +1,7 @@
+# oc compares this file's hash. Reformatting it would report every personal config as outdated.
+opencode.template.jsonc
+# Prose is wrapped by hand.
+*.md
+# npm writes these files.
+package.json
+package-lock.json

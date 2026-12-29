@@ -9,9 +9,15 @@ export const keyFile = join(settings, "llama-api-key");
 
 function readKey(): string {
     const stat = lstatSync(keyFile, {throwIfNoEntry: false});
-    if (!stat?.isFile() || stat.nlink !== 1 || stat.size !== 64 ||
-        (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {
-        throw new Error(`Missing or unsafe private llama key file: ${keyFile}. Check the file and restart the owning server.`);
+    if (
+        !stat?.isFile() ||
+        stat.nlink !== 1 ||
+        stat.size !== 64 ||
+        (process.platform !== "win32" && (stat.mode & 0o077) !== 0)
+    ) {
+        throw new Error(
+            `Missing or unsafe private llama key file: ${keyFile}. Check the file and restart the owning server.`,
+        );
     }
     const key = readFileSync(keyFile, "utf8");
     if (!/^[a-f0-9]{64}$/.test(key)) throw new Error(`Invalid llama key file: ${keyFile}`);
@@ -34,17 +40,23 @@ export async function serverProps() {
     const probe = await fetch(url, {signal, redirect: "error"});
     await probe.body?.cancel();
     if (probe.status !== 401) {
-        throw new Error(`Cannot confirm API key protection on port ${port}. Stop the owning server and restart it with oc.`);
+        throw new Error(
+            `Cannot confirm API key protection on port ${port}. Stop the owning server and restart it with oc.`,
+        );
     }
     const response = await fetch(url, {
-        signal, redirect: "error", headers: {Authorization: `Bearer ${readKey()}`},
+        signal,
+        redirect: "error",
+        headers: {Authorization: `Bearer ${readKey()}`},
     });
     if (!response.ok) {
         await response.body?.cancel();
-        throw new Error(`Authenticated llama-server /props failed on port ${port} (HTTP ${response.status}). Check the owning server.`);
+        throw new Error(
+            `Authenticated llama-server /props failed on port ${port} (HTTP ${response.status}). Check the owning server.`,
+        );
     }
     try {
-        return await response.json() as {modalities?: {vision?: unknown}};
+        return (await response.json()) as {modalities?: {vision?: unknown}};
     } catch {
         throw new Error("Invalid llama-server /props response.");
     }

@@ -27,14 +27,29 @@ const log = `0.00.002.000 I srv  llama_server: initializing ...
 it("keeps complete matching loads only, handles minute rollover and ignores previous bytes", async t => {
     const file = join(workspace(t), "llama-server.log");
     const partial = log.slice(0, log.indexOf("0.09.604"));
-    const slow = log.replace("0.09.604.005", "1.01.000.000")
+    const slow = log
+        .replace("0.09.604.005", "1.01.000.000")
         .replace("0.00.450", "0.00.449.000 W finalize_file: failed to create symlink\n0.00.450");
-    writeFileSync(file, log + partial + log.replace("'fake'", "'other'") +
-        log.replace("65536", "8192") + slow.replaceAll("\n", "\r\n") + partial);
-    assert.deepEqual(await serverLoads(file, "fake", 65536, Buffer.byteLength(log)), [{
-        vision: true, symlinkFailed: true, beforeLoadMs: 450, loadToThreadpoolMs: 8662, threadpoolToSlotsMs: 488,
-        slotsToListenMs: 51400, listenMs: 61000,
-    }]);
+    writeFileSync(
+        file,
+        log +
+            partial +
+            log.replace("'fake'", "'other'") +
+            log.replace("65536", "8192") +
+            slow.replaceAll("\n", "\r\n") +
+            partial,
+    );
+    assert.deepEqual(await serverLoads(file, "fake", 65536, Buffer.byteLength(log)), [
+        {
+            vision: true,
+            symlinkFailed: true,
+            beforeLoadMs: 450,
+            loadToThreadpoolMs: 8662,
+            threadpoolToSlotsMs: 488,
+            slotsToListenMs: 51400,
+            listenMs: 61000,
+        },
+    ]);
     assert.deepEqual(stats([900, 100, 200, 300]), {count: 4, median: 250, p95: 900});
     assert.equal(stats([]), null);
 });
@@ -43,8 +58,16 @@ it("uses the first nonempty part start, rejecting clock skew, errors and tools",
     const times = new ResponseTimes();
     const part = (type: string, start: number, text = "OK") =>
         JSON.stringify({type, timestamp: 900, part: {text, time: {start, end: 900}}});
-    for (const line of ["Waiting for model...", "{malformed", part("step_start", 10), part("text", 20, ""),
-        part("reasoning", 300), part("text", 500), part("text", 600)]) times.observe(line);
+    for (const line of [
+        "Waiting for model...",
+        "{malformed",
+        part("step_start", 10),
+        part("text", 20, ""),
+        part("reasoning", 300),
+        part("text", 500),
+        part("text", 600),
+    ])
+        times.observe(line);
     assert.deepEqual(times.elapsed(100, 100, 950), {firstTokenMs: 200, firstTextMs: 400});
     assert.throws(() => times.elapsed(100, 250, 950), /clock/);
     for (const type of ["tool_use", "error"]) {
@@ -163,8 +186,13 @@ function fixture(t: TestContext, live = true, model = "fake") {
     const files = ["benchmarks/startup.ts", "benchmarks/measure.ts"];
     if (live) {
         files.push(
-            "benchmarks/host.ts", "benchmarks/trial.ts", "benchmarks/load-flags.ts", "oc.ts", "src",
-            "opencode.template.jsonc", "harness/settings/lib/gate/engine.ts",
+            "benchmarks/host.ts",
+            "benchmarks/trial.ts",
+            "benchmarks/load-flags.ts",
+            "oc.ts",
+            "src",
+            "opencode.template.jsonc",
+            "harness/settings/lib/gate/engine.ts",
             "harness/settings/lib/gate/index.ts",
         );
         // Replace process and network calls in the disposable launcher only.
@@ -212,7 +240,11 @@ function flagFixture(t: TestContext) {
     const {file, compare} = fixture(t, true, model);
     const modelFile = "model-Q4.gguf";
     const config = {
-        model, context: 65536, vision: false, revision: "saved", modelFile,
+        model,
+        context: 65536,
+        vision: false,
+        revision: "saved",
+        modelFile,
         prompt: "Reply with only the word OK. Do not use any tools.",
         flagsHash: createHash("sha256").update("-np 1 --offline").digest("hex"),
     };
@@ -236,7 +268,10 @@ it("compares one supported flag at a time against the same cached baseline", t =
     assert.equal(result.status, 0, result.stderr + result.error);
     const rows = JSON.parse(result.stdout).results;
     const labels = ["baseline", "--no-warmup", "--load-mode none", "--no-kv-offload", "baseline"];
-    assert.deepEqual(rows.map((row: {flags: string}) => row.flags), labels);
+    assert.deepEqual(
+        rows.map((row: {flags: string}) => row.flags),
+        labels,
+    );
     const launches = readFileSync(file("launches"), "utf8").trim().split("\n");
     assert.equal(launches.length, labels.length);
     for (const [index, launch] of launches.entries()) {
@@ -267,7 +302,10 @@ it("uses the older mmap switch and skips unavailable switches", t => {
     const result = compare();
     assert.equal(result.status, 0, result.stderr);
     const rows = JSON.parse(result.stdout).results;
-    assert.deepEqual(rows.map((row: {flags: string}) => row.flags), ["baseline", "--no-mmap", "baseline"]);
+    assert.deepEqual(
+        rows.map((row: {flags: string}) => row.flags),
+        ["baseline", "--no-mmap", "baseline"],
+    );
 });
 
 it("rejects a running server or changed baseline before any comparison prompt", t => {
@@ -319,8 +357,14 @@ it("warms a cold workspace during loading and checks Gate again on both launches
     assert.equal(reused.openCodeWarmup, null);
     assert.equal(cold.gateChecksMs.length, 1);
     assert.equal(reused.gateChecksMs.length, 1);
-    const probes = readFileSync(file("probes"), "utf8").trim().split("\n").map(line => JSON.parse(line));
-    assert.deepEqual(probes.map(p => p.early), [true, false, false]);
+    const probes = readFileSync(file("probes"), "utf8")
+        .trim()
+        .split("\n")
+        .map(line => JSON.parse(line));
+    assert.deepEqual(
+        probes.map(p => p.early),
+        [true, false, false],
+    );
 });
 
 it("never authorizes a client from an early active Gate response", t => {
@@ -330,8 +374,14 @@ it("never authorizes a client from an early active Gate response", t => {
     const result = launch("-w", "docs", "--", "--server", "http://localhost:9000");
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /Gate check failed/);
-    const probes = readFileSync(file("probes"), "utf8").trim().split("\n").map(line => JSON.parse(line));
-    assert.deepEqual(probes.map(p => p.early), [true, false]);
+    const probes = readFileSync(file("probes"), "utf8")
+        .trim()
+        .split("\n")
+        .map(line => JSON.parse(line));
+    assert.deepEqual(
+        probes.map(p => p.early),
+        [true, false],
+    );
     assert.deepEqual(probes[0].args, probes[1].args);
     assert.match(probes[0].args[3], /\/docs$/);
     assert.deepEqual(probes[0].args.slice(-2), ["--server", "http://localhost:9000"]);
@@ -401,7 +451,11 @@ it("selects a complete snapshot by explicit ID, refs/main, then local modificati
     const repo = file("model cache/models--org--model-GGUF");
     const reference = join(repo, "refs", "main");
     mkdirSync(join(repo, "refs"), {recursive: true});
-    for (const [revision, timestamp] of [["a", 100], ["b", 200], ["c", 300]] as const) {
+    for (const [revision, timestamp] of [
+        ["a", 100],
+        ["b", 200],
+        ["c", 300],
+    ] as const) {
         const folder = join(repo, "snapshots", revision);
         mkdirSync(folder, {recursive: true});
         const filename = revision === "c" ? "model-Q4-00001-of-00002.gguf" : "model-Q4.gguf";

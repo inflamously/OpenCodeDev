@@ -14,7 +14,10 @@ function loadingFlags() {
     // Builds differ. Only pass known switches advertised by the installed binary.
     const server = executable("llama-server");
     const help = execFileSync(server, ["--help"], {
-        cwd: trustedCwd(server), encoding: "utf8", windowsHide: true, timeout: 10000,
+        cwd: trustedCwd(server),
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 10000,
     });
     const flags = [];
     if (/--no-warmup\b/.test(help)) flags.push("--no-warmup");
@@ -47,8 +50,14 @@ async function main() {
     };
     const original = llamaFlags(false);
     const flagsHash = createHash("sha256").update(original).digest("hex");
-    if (config.model !== baseline.model || config.context !== baseline.context || baseline.vision !== false ||
-        flagsHash !== baseline.flagsHash || prompt !== baseline.prompt || !baseline.revision) {
+    if (
+        config.model !== baseline.model ||
+        config.context !== baseline.context ||
+        baseline.vision !== false ||
+        flagsHash !== baseline.flagsHash ||
+        prompt !== baseline.prompt ||
+        !baseline.revision
+    ) {
         throw new Error("Model, context, prompt, revision or offline flags do not match benchmarks/baseline.json.");
     }
 
@@ -66,9 +75,15 @@ async function main() {
         console.error(`Load comparison ${results.length + 1}/${order.length} — ${label}`);
         const report = await liveReport(config, 1, values.memory ?? false, 120, baseline.revision);
         const [first, warm] = report.results;
-        if (first?.server !== "started" || warm?.server !== "reused" || report.config.revision !== baseline.revision ||
-            report.config.modelFile !== baseline.modelFile) {
-            throw new Error("Expected a new server with the baseline weights followed by reuse. Discarding comparison.");
+        if (
+            first?.server !== "started" ||
+            warm?.server !== "reused" ||
+            report.config.revision !== baseline.revision ||
+            report.config.modelFile !== baseline.modelFile
+        ) {
+            throw new Error(
+                "Expected a new server with the baseline weights followed by reuse. Discarding comparison.",
+            );
         }
 
         const row = {

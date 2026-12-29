@@ -11,7 +11,14 @@ import {loadEnv} from "./src/runner/env.ts";
 import {warmOpenCode} from "./src/runner/gate.ts";
 import {ensureModelService, warmModel} from "./src/runner/llama.ts";
 import {loadSettings} from "./src/runner/settings.ts";
-import {allowModelAccess, asSandboxPath, ensureSandbox, launchArgs, prepareSandboxWhileLoading, runSandbox} from "./src/runner/sandbox.ts";
+import {
+    allowModelAccess,
+    asSandboxPath,
+    ensureSandbox,
+    launchArgs,
+    prepareSandboxWhileLoading,
+    runSandbox,
+} from "./src/runner/sandbox.ts";
 
 export async function main(args: string[], modelTimeoutMs?: number, revision?: string): Promise<number> {
     if (args[0] === "gate") {
