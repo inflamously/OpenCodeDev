@@ -15,15 +15,17 @@ import {claimStartup} from "./llama-lock.ts";
 const host = "127.0.0.1";
 const logPath = join(root, "llama-server.log");
 
+type WhileLoading = (signal: AbortSignal, modelReady: () => boolean) => Promise<void>;
+
 interface StartupOptions {
     modelTimeoutMs?: number | undefined;
     revision?: string | undefined;
-    whileLoading?: ((signal: AbortSignal) => Promise<void>) | undefined;
+    whileLoading?: WhileLoading | undefined;
     warm?: {idleSeconds: string | undefined};
 }
 
 export async function ensureModelService(
-    vision = false, modelTimeoutMs?: number, revision?: string, whileLoading?: (signal: AbortSignal) => Promise<void>,
+    vision = false, modelTimeoutMs?: number, revision?: string, whileLoading?: WhileLoading,
 ): Promise<"started" | "reused"> {
     const child = await startIfNeeded(vision, {modelTimeoutMs, revision, whileLoading});
     return child ? "started" : "reused";
@@ -98,7 +100,7 @@ async function startIfNeeded(vision: boolean, options: StartupOptions): Promise<
 
 /** A failure on either side cancels the other wait. Only the model has a startup deadline. */
 async function finishStartup(
-    child: ChildProcess, vision: boolean, timeoutMs?: number, whileLoading?: (signal: AbortSignal) => Promise<void>,
+    child: ChildProcess, vision: boolean, timeoutMs?: number, whileLoading?: WhileLoading,
 ) {
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -107,12 +109,14 @@ async function finishStartup(
     process.once("SIGINT", cancel);
     process.once("SIGTERM", cancel);
     try {
+        let modelReady = false;
         const ready = async () => {
             await waitUntilHealthy(child, controller.signal, timeoutMs);
             if (vision) await checkMode(vision, false);
+            modelReady = true;
             performance.mark("oc:model-ready");
         };
-        await Promise.all([ready(), whileLoading?.(controller.signal)]);
+        await Promise.all([ready(), whileLoading?.(controller.signal, () => modelReady)]);
         const exit = child.exitCode ?? child.signalCode;
         if (exit !== null) throw new Error(`llama-server exited (${exit}) during sandbox setup. See ${logPath}`);
     } finally {

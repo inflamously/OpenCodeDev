@@ -8,9 +8,10 @@ import {gate} from "./src/cli/gate/index.ts";
 import {tui} from "./src/cli/tui/index.ts";
 import {ensureConfig} from "./src/runner/config.ts";
 import {loadEnv} from "./src/runner/env.ts";
+import {warmOpenCode} from "./src/runner/gate.ts";
 import {ensureModelService, warmModel} from "./src/runner/llama.ts";
 import {loadSettings} from "./src/runner/settings.ts";
-import {allowModelAccess, ensureSandbox, launchArgs, prepareSandboxWhileLoading, runSandbox} from "./src/runner/sandbox.ts";
+import {allowModelAccess, asSandboxPath, ensureSandbox, launchArgs, prepareSandboxWhileLoading, runSandbox} from "./src/runner/sandbox.ts";
 
 export async function main(args: string[], modelTimeoutMs?: number, revision?: string): Promise<number> {
     if (args[0] === "gate") {
@@ -30,8 +31,10 @@ export async function main(args: string[], modelTimeoutMs?: number, revision?: s
     ensureConfig(vision);
     // Validate settings before starting a model or taking the startup lock.
     const settings = loadSettings();
-    const server = await ensureModelService(vision, modelTimeoutMs, revision,
-        signal => prepareSandboxWhileLoading(settings, signal));
+    const server = await ensureModelService(vision, modelTimeoutMs, revision, async (signal, modelReady) => {
+        await prepareSandboxWhileLoading(settings, signal);
+        if (!modelReady()) await warmOpenCode(asSandboxPath(process.cwd()), runArgs, signal);
+    });
     if (server === "started") {
         // Discovery and creation already finished alongside model loading.
         allowModelAccess();

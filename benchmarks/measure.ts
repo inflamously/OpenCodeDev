@@ -22,7 +22,11 @@ export interface Milestones {
     serverStart: number | null;
     selected?: CachedModel | null;
     modelReady: number;
+    warmupStart: number | null;
+    warmupEnd: number | null;
+    warmupResult: "active" | "empty" | null;
     sandboxReady: number;
+    gateChecksMs: number[];
     gateReady: number;
 }
 
@@ -32,7 +36,13 @@ export function trialTimings(marks: Milestones, response: ResponseTimes, start: 
         server: marks.serverStart === null ? "reused" : "started",
         serverStartMs: marks.serverStart === null ? null : Math.round(marks.serverStart - start),
         modelReadyMs: Math.round(marks.modelReady - start),
+        openCodeWarmup: marks.warmupStart === null || marks.warmupEnd === null ? null : {
+            startMs: Math.round(marks.warmupStart - start),
+            endMs: Math.round(marks.warmupEnd - start),
+            result: marks.warmupResult,
+        },
         sandboxReadyMs: Math.round(marks.sandboxReady - start),
+        gateChecksMs: marks.gateChecksMs,
         gateReadyMs,
         ...response.elapsed(start, gateReadyMs, end),
         clientExitMs: end - start,

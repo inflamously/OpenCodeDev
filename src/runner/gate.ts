@@ -90,6 +90,21 @@ async function gateActive(target: Target, timeout: number, signal?: AbortSignal)
     return true;
 }
 
+/** Start workspace initialization with one request. An empty list is normal here.
+ * Only requireGate can authorize launch, with a fresh check after model access is granted.
+ */
+export async function warmOpenCode(workspace: string, args: string[], signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    const target = gateTarget(workspace, args);
+    performance.mark("oc:opencode-warmup-start");
+    try {
+        const active = await gateActive(target, startupTimeout, signal);
+        performance.mark("oc:opencode-warmup-end", {detail: active ? "active" : "empty"});
+    } catch (error) {
+        throw new Error(`Gate check failed during OpenCode warmup in ${name}. ${error}`);
+    }
+}
+
 export async function requireGate(workspace: string, args: string[]): Promise<Target> {
     try {
         const target = gateTarget(workspace, args);
@@ -99,9 +114,10 @@ export async function requireGate(workspace: string, args: string[]): Promise<Ta
             if (remaining <= 0) {
                 throw new Error("Timed out waiting for OpenCode plugins");
             }
-            if (await gateActive(target, remaining)) {
-                return target;
-            }
+            const start = performance.now();
+            const active = await gateActive(target, remaining);
+            performance.measure("oc:gate-check", {start});
+            if (active) return target;
             await sleep(250);
         }
     } catch (error) {

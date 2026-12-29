@@ -19,6 +19,9 @@ function timestamp(name: string) {
 function currentStage() {
     if (timestamp("oc:gate-ready")) return "Waiting for the OpenCode answer";
     if (timestamp("oc:sandbox-ready")) return "Checking Gate";
+    if (timestamp("oc:opencode-warmup-start") && !timestamp("oc:opencode-warmup-end")) {
+        return timestamp("oc:model-ready") ? "Warming OpenCode" : "Loading the model and warming OpenCode";
+    }
     if (timestamp("oc:model-ready")) return "Preparing the sandbox";
     return "Waiting for llama-server /health";
 }
@@ -42,10 +45,15 @@ try {
 // A normal release arrives after the warm client finishes.
 process.once("message", () => process.exit(0));
 const [serverStart] = performance.getEntriesByName("oc:server-start", "mark");
+const [warmupEnd] = performance.getEntriesByName("oc:opencode-warmup-end", "mark");
 process.send({
     serverStart: timestamp("oc:server-start"),
     selected: serverStart instanceof PerformanceMark ? serverStart.detail : undefined,
     modelReady: timestamp("oc:model-ready"),
+    warmupStart: timestamp("oc:opencode-warmup-start"),
+    warmupEnd: timestamp("oc:opencode-warmup-end"),
+    warmupResult: warmupEnd instanceof PerformanceMark ? warmupEnd.detail : null,
     sandboxReady: timestamp("oc:sandbox-ready"),
+    gateChecksMs: performance.getEntriesByName("oc:gate-check", "measure").map(entry => Math.round(entry.duration)),
     gateReady: timestamp("oc:gate-ready"),
 });

@@ -70,6 +70,8 @@ net.connect = () => {
     return socket;
 };
 globalThis.fetch = async () => {
+    // Hold model readiness until the first plugin request. This proves overlap without timing races.
+    if (existsSync("hold-model") && !existsSync("probes")) return {ok: false};
     if (existsSync("disconnect-loading")) {
         // Close the benchmark IPC channel while the launcher is polling /health.
         if (process.connected) {
@@ -80,17 +82,37 @@ globalThis.fetch = async () => {
     }
     return {ok: !existsSync("unhealthy"), json: async () => ({modalities: {vision: false}})};
 };
-cp.spawnSync = () => ({status: 0, stdout: ""});
+cp.spawnSync = (command, args) => {
+    if (args[0] === "policy") writeFileSync("granted", "");
+    return {status: 0, stdout: ""};
+};
 cp.execFileSync = (command, args) => {
     if (command !== "llama-server" || args.join() !== "--help") throw new Error("Unexpected host command");
     return existsSync("legacy") ? "--no-mmap" :
         "--no-warmup --load-mode MODE\\n- none: no special loading mode\\n--no-kv-offload";
 };
 cp.execFile = (command, args, opts, callback) => {
-    const failed = existsSync("fail") || (existsSync("fail-warm") && existsSync("clients"));
+    if (args[0] === "ls") return callback(null, {stdout: ""});
+    if (args[0] === "create") {
+        writeFileSync("created", "");
+        return callback(null, {stdout: ""});
+    }
+    if (args[0] !== "exec" || !existsSync("created")) throw new Error("Unexpected sandbox call");
+    const early = !existsSync("granted");
+    appendFileSync("probes", JSON.stringify({early, args}) + "\\n");
+    if (early && existsSync("hang")) {
+        opts.signal.addEventListener("abort", () => {
+            writeFileSync("cancelled", "");
+            callback(new Error("Cancelled"));
+        });
+        return;
+    }
+    const failed = existsSync("fail") || (existsSync("fail-warm") && existsSync("clients")) ||
+        (!early && existsSync("fail-final"));
     const plugin = {id: "gate", source: {type: "local", path: "/home/agent/custom-oc/plugins/gate"},
         features: {server: true}, state: {status: failed ? "disabled" : "active"}};
-    callback(null, {stdout: JSON.stringify({location: {directory: args[3]}, data: [plugin]})});
+    const data = early && existsSync("empty") ? [] : [plugin];
+    callback(null, {stdout: JSON.stringify({location: {directory: args[3]}, data})});
 };
 cp.spawn = (cmd, args) => {
     const child = new EventEmitter();
@@ -160,7 +182,8 @@ function fixture(t: TestContext, live = true, model = "fake") {
     }
     const run = (...args: string[]) => runCli("benchmarks/startup.ts", ...args);
     const compare = () => runCli("benchmarks/load-flags.ts");
-    return {file, run, compare};
+    const launch = (...args: string[]) => runCli("oc.ts", ...args);
+    return {file, run, compare, launch};
 }
 
 function flagFixture(t: TestContext) {
@@ -253,11 +276,45 @@ it("starts one server, measures reuse and releases it", t => {
     assert.equal(pair.status, 0, pair.stderr + pair.error);
     const report = JSON.parse(pair.stdout);
     assert.equal(report.results[0].load.listenMs, 9604);
+    assert.equal(report.results[0].openCodeWarmup, null);
     assert.equal(report.firstTokenMs.started.count, 1);
     assert.equal(report.firstTokenMs.reused.count, 1);
     assert.match(readFileSync(file("clients"), "utf8"), /"--format","json","--thinking"/);
     assert.ok(!existsSync(file("resident")));
     assert.doesNotMatch(readFileSync(file("server-args"), "utf8"), /--offline/);
+});
+
+it("warms a cold workspace during loading and checks Gate again on both launches", t => {
+    const {file, run} = fixture(t);
+    writeFileSync(file("hold-model"), "");
+    writeFileSync(file("empty"), "");
+    const pair = run("--model-timeout", "2");
+    assert.equal(pair.status, 0, pair.stderr);
+    const [cold, reused] = JSON.parse(pair.stdout).results;
+    assert.equal(cold.openCodeWarmup.result, "empty");
+    assert.ok(cold.openCodeWarmup.startMs < cold.modelReadyMs);
+    assert.ok(cold.openCodeWarmup.endMs <= cold.sandboxReadyMs);
+    assert.equal(reused.openCodeWarmup, null);
+    assert.equal(cold.gateChecksMs.length, 1);
+    assert.equal(reused.gateChecksMs.length, 1);
+    const probes = readFileSync(file("probes"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(probes.map(p => p.early), [true, false, false]);
+});
+
+it("never authorizes a client from an early active Gate response", t => {
+    const {file, launch} = fixture(t);
+    writeFileSync(file("hold-model"), "");
+    writeFileSync(file("fail-final"), "");
+    const result = launch("-w", "docs", "--", "--server", "http://localhost:9000");
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Gate check failed/);
+    const probes = readFileSync(file("probes"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(probes.map(p => p.early), [true, false]);
+    assert.deepEqual(probes[0].args, probes[1].args);
+    assert.match(probes[0].args[3], /\/docs$/);
+    assert.deepEqual(probes[0].args.slice(-2), ["--server", "http://localhost:9000"]);
+    assert.ok(!existsSync(file("clients")));
+    assert.ok(!existsSync(file("resident")));
 });
 
 it("preserves existing flags when requesting a cache-only server", t => {
@@ -334,13 +391,17 @@ it("selects a complete snapshot by explicit ID, refs/main, then local modificati
 it("times out an unready server and releases the lock before a retry", t => {
     const {file, run} = fixture(t);
     writeFileSync(file("unhealthy"), "");
+    writeFileSync(file("hang"), "");
     const result = run("--model-timeout", "1");
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /Model startup timed out/);
+    assert.ok(existsSync(file("cancelled")));
+    assert.ok(!existsSync(file("granted")));
     assert.ok(!existsSync(file("resident")));
     assert.ok(!existsSync(file(".oc-llama-8080.lock")));
     assert.ok(!existsSync(file("clients")));
     rmSync(file("unhealthy"));
+    rmSync(file("hang"));
     assert.equal(run().status, 0);
 });
 
