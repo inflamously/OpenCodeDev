@@ -108,8 +108,8 @@ function clamp(n: number, min: number, max: number): number {
 }
 
 function ruleFormatter(rules: Rule[], width: number) {
-  const actionW = clamp(Math.max(...rules.map((r) => r.action.length)), 6, 18);
-  const agentW = clamp(Math.max(...rules.map((r) => r.agent?.length ?? 1)), 5, 14);
+  const actionW = clamp(Math.max(...rules.map((r) => plain(r.action).length)), 6, 18);
+  const agentW = clamp(Math.max(...rules.map((r) => plain(r.agent ?? "*").length)), 5, 14);
   const fixed = 4 + 6 + actionW + agentW + 4; // number, effect, action, agent and four spaces
   const resW = Math.max(8, width - fixed);
   return (n: string, effect: string, action: string, agent: string, resource: string, color = (s: string) => s) =>

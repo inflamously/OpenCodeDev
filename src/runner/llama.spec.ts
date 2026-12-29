@@ -64,6 +64,18 @@ syncBuiltinESMExports();
 const {ensureModelService, warmModel} = await import("./src/runner/llama.ts");
 if (process.argv[1] === "warm") process.exitCode = await warmModel(process.argv.slice(2));
 else await ensureModelService(existsSync("vision"));
+if (existsSync("interrupt")) {
+    const signal = readFileSync("interrupt", "utf8");
+    // Another handler owns shutdown while a client runs.
+    const owner = () => {};
+    process.on(signal, owner);
+    process.kill(process.pid, signal);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    console.log("Still running");
+    process.off(signal, owner);
+    process.kill(process.pid, signal);
+    await new Promise(resolve => setTimeout(resolve, 2000));
+}
 `;
 
 function fixture(t: TestContext) {
@@ -316,6 +328,19 @@ it("recovers a dead owner's lock and releases it after a failed load", (t) => {
     const result = start();
     assert.match(result.stderr, /exited \(1\) before it became healthy/);
     assert.ok(!existsSync(lock));
+});
+
+it("stops its server on a signal between model startup and the client", {skip: process.platform === "win32"}, t => {
+    const {start, file} = fixture(t);
+    writeFileSync(file("ready"), "");
+    for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+        writeFileSync(file("interrupt"), signal);
+        const result = start();
+        assert.match(result.stdout, /Still running/);
+        assert.equal(result.status, status, result.stderr);
+        assert.equal(readFileSync(file("stops"), "utf8"), "stop\n");
+        rmSync(file("stops"));
+    }
 });
 
 it("creates a private server key and passes only its filename, including on warm starts", t => {

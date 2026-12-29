@@ -4,6 +4,7 @@ import {type ChildProcess, spawn} from "node:child_process";
 import {once} from "node:events";
 import {closeSync, fstatSync, openSync, readSync} from "node:fs";
 import {connect} from "node:net";
+import {constants} from "node:os";
 import {basename, join} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
@@ -106,10 +107,7 @@ async function finishStartup(
 ) {
     const controller = new AbortController();
     const abort = () => controller.abort();
-    const cancel = () => process.exit(130);
     process.once("exit", abort);
-    process.once("SIGINT", cancel);
-    process.once("SIGTERM", cancel);
     try {
         let modelReady = false;
         const ready = async () => {
@@ -123,8 +121,6 @@ async function finishStartup(
         if (exit !== null) throw new Error(`llama-server exited (${exit}) during sandbox setup. See ${logPath}`);
     } finally {
         process.off("exit", abort);
-        process.off("SIGINT", cancel);
-        process.off("SIGTERM", cancel);
         abort();
     }
 }
@@ -234,15 +230,28 @@ async function startLlama(vision: boolean, options: StartupOptions): Promise<Chi
             stdio: ["ignore", log, log],
             windowsHide: true,
         });
+        stopWithLauncher(child);
         await once(child, "spawn");
-        const stop = () => child.kill();
-        process.once("exit", stop);
-        child.once("exit", () => process.off("exit", stop));
         child.unref();
         return child;
     } finally {
         closeSync(log);
     }
+}
+
+/** A signal without a handler skips exit hooks and would leave the server holding GPU memory. */
+function stopWithLauncher(child: ChildProcess): void {
+    const stop = () => child.kill();
+    const handlers = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map(signal => [signal, () => {
+        // Step aside while the client, oc warm or a benchmark handles its own shutdown.
+        if (process.listenerCount(signal) === 1) process.exit(128 + constants.signals[signal]);
+    }] as const);
+    process.once("exit", stop);
+    for (const [signal, handler] of handlers) process.on(signal, handler);
+    child.once("exit", () => {
+        process.off("exit", stop);
+        for (const [signal, handler] of handlers) process.off(signal, handler);
+    });
 }
 
 /** Print new log output until llama-server is healthy; exit oc if it dies first. */

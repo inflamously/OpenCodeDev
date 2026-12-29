@@ -33,7 +33,7 @@ Use `oc --vision` or `oc --vision -p "Describe this screenshot" -f screenshot.pn
 
 ### Model lifetime
 
-Ordinary `oc` stops its own server on exit. To preload a model across sessions, run `oc warm [--vision] [--idle-seconds N]` in a separate terminal. This starts only llama-server with the usual model settings and startup lock. Wait for “Model ready” before launching matching `oc` clients. Each client still prepares its sandbox and checks Gate. If a compatible server already exists, `oc warm` reports it and exits without taking ownership.
+Ordinary `oc` stops its own server on exit, including after Ctrl+C at any point in startup. To preload a model across sessions, run `oc warm [--vision] [--idle-seconds N]` in a separate terminal. This starts only llama-server with the usual model settings and startup lock. Wait for “Model ready” before launching matching `oc` clients. Each client still prepares its sandbox and checks Gate. If a compatible server already exists, `oc warm` reports it and exits without taking ownership.
 
 The warm server can retain GPU memory until Ctrl+C in its terminal. On builds with `--sleep-idle-seconds`, `--idle-seconds 600` lets llama-server unload the model after ten idle minutes. The port stays occupied and the next inference reloads the weights. Finish active requests before stopping the owner to switch modes or run a fresh-start benchmark.
 

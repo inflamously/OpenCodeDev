@@ -204,6 +204,8 @@ interface StartOptions {
     exitStatus?: number | null;
     tty?: boolean;
     interrupt?: NodeJS.Signals;
+    parentOnly?: boolean;
+    interruptCheck?: boolean;
     plantConfig?: boolean;
 }
 
@@ -218,7 +220,7 @@ import {EventEmitter} from "node:events";
 import {writeFileSync} from "node:fs";
 import {ensureSandbox, runSandbox} from "../src/runner/sandbox.ts";
 import {name} from "../src/runner/consts.ts";
-const {existing, policyStatus, replies, args, exitStatus, tty, interrupt, plantConfig} = JSON.parse(process.argv[1]);
+const {existing, policyStatus, replies, args, exitStatus, tty, interrupt, parentOnly, interruptCheck, plantConfig} = JSON.parse(process.argv[1]);
 const record = args => console.log(JSON.stringify(args));
 if (tty) {
     Object.defineProperty(process.stdin, "isTTY", {value: true});
@@ -236,8 +238,18 @@ childProcess.spawnSync = (command, args) => {
     }
     return {status: 0, stdout: ""};
 };
+let running;
 childProcess.execFile = (command, args, options, callback) => {
     record(args);
+    if (running && interruptCheck) {
+        // Ctrl+C reaches the whole process group. The check can die before our handler runs.
+        callback(new Error("Check killed"));
+        setImmediate(() => {
+            process.emit("SIGINT");
+            setTimeout(() => running.emit("exit", 0), 100);
+        });
+        return;
+    }
     const reply = replies.shift();
     if (reply?.status !== 0) {
         callback(new Error("sbx exec failed"));
@@ -248,15 +260,16 @@ childProcess.execFile = (command, args, options, callback) => {
 childProcess.spawn = (command, args) => {
     record(args);
     if (plantConfig) writeFileSync("AGENTS.md", "synthetic");
-    const client = new EventEmitter();
+    const client = running = new EventEmitter();
     client.pid = 123;
-    client.kill = () => {
-        record(["kill"]);
+    client.kill = (signal) => {
+        record(signal ? ["kill", signal] : ["kill"]);
         client.emit("exit", null);
     };
     if (interrupt) {
         process.nextTick(() => {
             process.emit(interrupt);
+            if (parentOnly) return;
             record(["leaving"]);
             client.emit("exit", null, interrupt);
         });
@@ -380,12 +393,28 @@ describe("sandbox setup", () => {
     it("reviews new host files after an interrupted prompt", t => {
         const {start, project} = fixture(t);
         assert.equal(start({existing: false}).status, 0);
-        for (const interrupt of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+        for (const [interrupt, status] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
             const result = start({args: ["--", "run", "sample"], plantConfig: true, interrupt});
-            assert.equal(result.status, 130, result.stderr);
+            assert.equal(result.status, status, result.stderr);
             assert.match(result.stderr, /AGENTS.md.*mount unverified/);
             rmSync(join(project, "AGENTS.md"));
         }
+    });
+
+    it("forwards signals delivered only to the launcher on POSIX", {skip: process.platform === "win32"}, t => {
+        const {start} = fixture(t);
+        for (const interrupt of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+            const result = start({interrupt, parentOnly: true, args: ["--", "run", "sample"]});
+            assert.deepEqual(result.calls.at(-1), ["kill", interrupt]);
+        }
+    });
+
+    it("does not report a Gate failure when Ctrl+C kills a running check", t => {
+        const {start, probe} = fixture(t);
+        const result = start({interruptCheck: true, exitStatus: null, args: ["--", "run", "sample"]});
+        assert.equal(result.status, 130, result.stderr);
+        assert.doesNotMatch(result.stderr, /Gate check failed/);
+        assert.deepEqual(result.calls.at(-1), probe);
     });
 
     it("makes warnings visible after terminal output that conceals text", t => {

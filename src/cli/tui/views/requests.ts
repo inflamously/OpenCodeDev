@@ -1,6 +1,6 @@
 // Optional history on the host. OpenCode owns the live permission prompt.
 import {
-  decide, gatesFile, loadRules, type LogEntry, logFile, readLog, type Rule, saveRules,
+  decide, gatesFile, loadRules, logFile, readLog, type Rule, saveRules,
 } from "../../../../harness/settings/lib/gate/index.ts";
 import { asciiField, escapeField } from "../../gate/format.ts";
 import { keys } from "../keys.ts";
@@ -30,31 +30,44 @@ function stillAsks(rules: Rule[], request: Request): boolean {
   return decide(rules, { ...request, resources: [request.resource] }).effect === "ask";
 }
 
-/** The log is sandbox-writable. Only copy the displayed fields into a new rule. */
-function requestsFrom(entry: LogEntry): Request[] {
-  if (entry?.effect !== "ask" || !Array.isArray(entry.resources)) {
-    return [];
-  }
-  const { action, agent, resources } = entry;
-  if (typeof action !== "string" || !action || (agent !== undefined && typeof agent !== "string")) {
-    return [];
-  }
-  return resources
-    .filter((resource) => typeof resource === "string" && resource.length > 0)
-    .map((resource) => agent === undefined ? { action, resource } : { action, resource, agent });
+// Store common fields once, even when a single log entry lists many resources.
+type ResourceGroups = Map<string, Set<string>>;
+
+function groupKey({action, agent}: {action: string; agent?: string | undefined}) {
+  return JSON.stringify([action, agent]);
 }
 
-function recentRequests(dismissed: Set<string>): Request[] {
+function group(groups: ResourceGroups, key: string) {
+  let resources = groups.get(key);
+  if (!resources) {
+    resources = new Set<string>();
+    groups.set(key, resources);
+  }
+  return resources;
+}
+
+function recentRequests(dismissed: ResourceGroups): Request[] {
   const rules = loadRules();
-  const requests = new Map<string, Request>();
-  // One log entry can hold any number of resources. Bound the work on every reload.
-  for (const request of readLog(200).reverse().flatMap(requestsFrom).slice(0, 1000)) {
-    const id = JSON.stringify(request);
-    if (!dismissed.has(id) && !requests.has(id) && stillAsks(rules, request)) {
-      requests.set(id, request);
+  const seen: ResourceGroups = new Map();
+  const requests: Request[] = [];
+  for (const entry of readLog(200).reverse()) {
+    if (entry?.effect !== "ask" || !Array.isArray(entry.resources)) continue;
+    const { action, agent, resources } = entry;
+    if (typeof action !== "string" || !action || (agent !== undefined && typeof agent !== "string")) continue;
+    const key = groupKey(entry);
+    const checked = group(seen, key);
+    const hidden = dismissed.get(key);
+    for (const resource of resources) {
+      if (typeof resource !== "string" || !resource || hidden?.has(resource) || checked.has(resource)) continue;
+      checked.add(resource);
+      // The log is sandbox-writable. Only copy the displayed fields into a new rule.
+      const request = agent === undefined ? { action, resource } : { action, resource, agent };
+      if (!stillAsks(rules, request)) continue;
+      requests.push(request);
+      if (requests.length === 1000) return requests;
     }
   }
-  return [...requests.values()];
+  return requests;
 }
 
 export class RequestsView implements View {
@@ -63,7 +76,7 @@ export class RequestsView implements View {
 
   private rows: Request[] = [];
   private selected = 0;
-  private dismissed = new Set<string>();
+  private dismissed: ResourceGroups = new Map();
   private visible: Request | undefined;
   private notice = "";
   private error = "";
@@ -82,11 +95,12 @@ export class RequestsView implements View {
   }
 
   private reload(): void {
-    const current = JSON.stringify(this.rows[this.selected]);
+    const current = this.rows[this.selected];
     try {
       this.rows = recentRequests(this.dismissed);
       this.error = "";
-      const index = this.rows.findIndex((row) => JSON.stringify(row) === current);
+      const index = this.rows.findIndex((row) =>
+        current && row.action === current.action && row.agent === current.agent && row.resource === current.resource);
       this.selected = index >= 0 ? index : Math.max(0, Math.min(this.selected, this.rows.length - 1));
     } catch (error) {
       this.rows = [];
@@ -106,7 +120,7 @@ export class RequestsView implements View {
     } else if (input === keys.down || key === "j") {
       this.selected = Math.min(this.rows.length - 1, this.selected + 1);
     } else if (key === "x") {
-      this.dismissed.add(JSON.stringify(row));
+      group(this.dismissed, groupKey(row)).add(row.resource);
       this.reload();
     } else if (key === "a" || key === "d") {
       this.save(row, key === "a" ? "allow" : "deny");

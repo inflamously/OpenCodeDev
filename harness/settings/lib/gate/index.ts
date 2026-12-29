@@ -92,11 +92,14 @@ function logTail(): string {
   }
   try {
     const { size } = fstatSync(fd);
-    const start = Math.max(0, size - maxLogBytes);
+    // Include the preceding byte so a newline immediately before the cutoff
+    // preserves the first complete record in the window.
+    const start = Math.max(0, size - maxLogBytes - 1);
     const buffer = Buffer.alloc(size - start);
-    const text = buffer.toString("utf8", 0, readSync(fd, buffer, { position: start }));
-    // The first line is probably incomplete when we skipped the beginning.
-    return start ? text.slice(text.indexOf("\n") + 1) : text;
+    const end = readSync(fd, buffer, { position: start });
+    if (size <= maxLogBytes) return buffer.toString("utf8", 0, end);
+    const newline = buffer.indexOf("\n");
+    return newline === -1 ? "" : buffer.toString("utf8", newline + 1, end);
   } finally {
     closeSync(fd);
   }

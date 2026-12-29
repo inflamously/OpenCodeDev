@@ -4,8 +4,9 @@ import childProcess from "node:child_process";
 import {randomUUID} from "node:crypto";
 import {once} from "node:events";
 import {lstatSync, readFileSync, renameSync, type Stats, writeFileSync} from "node:fs";
-import {homedir} from "node:os";
+import {constants, homedir} from "node:os";
 import {join, posix, win32} from "node:path";
+import {setTimeout as sleep} from "node:timers/promises";
 import {promisify} from "node:util";
 import {artifacts, llamaHost, name, sandboxVenv, settings} from "./consts.ts";
 import {executable} from "./executable.ts";
@@ -113,30 +114,42 @@ const restoreTerminal = [
     "\x1b[0m\x1b[?25h", // normal attributes and visible cursor
 ].join("");
 
-async function waitForClient(client: childProcess.ChildProcess, args: string[]): Promise<number> {
+async function waitForClient(client: childProcess.ChildProcess, args: string[], onInterrupt: () => void): Promise<number> {
     const exited = once(client, "exit");
     const separator = args.indexOf("--");
     const prompt = separator !== -1 && args[separator + 1] === "run";
     const interactive = !prompt && process.stdout.isTTY && process.stdin.isTTY && client.pid;
 
-    // Stay alive for the final mount review in every mode. Console Ctrl+C can reach both
-    // processes. Give sbx time to leave its TUI before we write the final reset.
-    // On Windows even child.kill("SIGINT") kills immediately.
+    // Stay alive for the final mount review. Console Ctrl+C can reach both processes,
+    // so give sbx time to exit before forwarding it. Windows kill() is always abrupt.
+    let interrupted: number | undefined;
+    let forward: NodeJS.Timeout | undefined;
     let force: NodeJS.Timeout | undefined;
-    const interrupt = () => {
-        force ??= setTimeout(() => client.kill("SIGKILL"), 1000);
+    const interrupt = (signal: NodeJS.Signals) => {
+        if (interrupted !== undefined) return;
+        interrupted = 128 + constants.signals[signal];
+        onInterrupt();
+        force = setTimeout(() => client.kill("SIGKILL"), 1000);
+        if (process.platform === "win32") return;
+        if (signal === "SIGINT") {
+            forward = setTimeout(() => client.kill(signal), 250);
+        } else {
+            client.kill(signal);
+        }
     };
     const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-    for (const signal of signals) process.on(signal, interrupt);
+    const handlers = signals.map(signal => [signal, () => interrupt(signal)] as const);
+    for (const [signal, handler] of handlers) process.on(signal, handler);
     try {
         const [status] = await exited;
-        return force ? 130 : status ?? 1;
+        return interrupted ?? status ?? 1;
     } finally {
+        clearTimeout(forward);
         clearTimeout(force);
         if (interactive) {
             await new Promise<void>(resolve => process.stdout.write(restoreTerminal, () => resolve()));
         }
-        for (const signal of signals) process.off(signal, interrupt);
+        for (const [signal, handler] of handlers) process.off(signal, handler);
     }
 }
 
@@ -156,13 +169,16 @@ async function runWithGate(args: string[]): Promise<number> {
     performance.mark("oc:gate-ready");
     const client = childProcess.spawn(executable("sbx"), ["run", "--name", name, ...args], {stdio: "inherit"});
     const controller = new AbortController();
-    const exited = waitForClient(client, args);
+    const exited = waitForClient(client, args, () => controller.abort());
     try {
         return await Promise.race([exited, monitorGate(target, controller.signal)]);
     } catch (error) {
         if (!client.pid) {
             throw error;
         }
+        // Console Ctrl+C also kills a running check, sometimes before our own handler runs.
+        if (!controller.signal.aborted) await sleep(50);
+        if (controller.signal.aborted) return await exited;
         const stopped = stopClient(client, exited);
         const interrupted = interruptWorkspace(target).catch(failure =>
             `Could not confirm OpenCode stopped work in ${target.directory}. ${failure}`);

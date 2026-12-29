@@ -57,6 +57,31 @@ it("dismisses without saving and denies only the selected resource", async (t) =
   ]);
 });
 
+it("deduplicates and dismisses repeated resources only for the same action and agent", async t => {
+  const {view, file} = await fixture(t, [
+    {...request, agent: "plan", resources: ["repeat"]},
+    {...request, action: "read", resources: ["repeat"]},
+    {...request, resources: Array(1000).fill("repeat")},
+  ]);
+  assert.equal(view.status(), "3 recent");
+  view.key("x");
+  assert.equal(view.status(), "2 recent");
+  const screen = view.render(90, 8).join("");
+  assert.match(screen, /"plan" +"shell"/);
+  assert.match(screen, /"build" +"read"/);
+  assert.ok(!existsSync(file));
+});
+
+it("counts only pending requests toward the 1,000 row limit", async t => {
+  const resources = Array.from({length: 1001}, (_, i) => "item " + i);
+  const {view, file} = await fixture(t, [request, {...request, resources}]);
+  assert.equal(view.status(), "1000 recent");
+  writeFileSync(file, JSON.stringify([{action: "shell", resource: "item *", effect: "deny"}]));
+  view.key("x");
+  assert.equal(view.status(), "1 recent");
+  assert.match(view.render(90, 8).join(""), /ls example.ts/);
+});
+
 it("never overrides a new deny or a broken file while reviewing stale history", async (t) => {
   const {view, file} = await fixture(t, [request]);
   view.render(90, 12);
@@ -115,6 +140,30 @@ it("reads only the end of an oversized log", async (t) => {
   writeFileSync(history, old + "x".repeat(2 * 1024 * 1024) + "\n" + JSON.stringify(request) + "\n");
   const {readLog} = await import(pathToFileURL(join(dir, "harness/settings/lib/gate/index.ts")).href);
   assert.deepEqual(readLog(10), [request]);
+});
+
+it("keeps a full first record at the byte limit and skips a partial one", async t => {
+  const {dir, history} = await fixture(t);
+  const {readLog} = await import(pathToFileURL(join(dir, "harness/settings/lib/gate/index.ts")).href);
+  const line = JSON.stringify(request) + "\n";
+  const tail = line.padStart(1024 * 1024, " ");
+  writeFileSync(history, line + tail);
+  assert.deepEqual(readLog(2), [request]);
+  writeFileSync(history, line + " " + tail);
+  assert.deepEqual(readLog(2), []);
+});
+
+it("sizes permission columns using escaped action and agent names", async t => {
+  const {dir, file} = await fixture(t);
+  writeFileSync(file, JSON.stringify(["ä", "å"].map(agent => ({
+    action: "réad", resource: "*", agent, effect: "deny",
+  }))));
+  const {PermissionsView} = await import(pathToFileURL(join(dir, "src/cli/tui/views/permissions.ts")).href);
+  const permissions = new PermissionsView(() => {});
+  t.after(() => permissions.dispose());
+  const lines = permissions.render(90, 8);
+  assert.ok(lines[1].includes("r\\u00e9ad \\u00e4"));
+  assert.ok(lines[2].includes("r\\u00e9ad \\u00e5"));
 });
 
 it("rejects --agent without an ID instead of saving a rule for every agent", async (t) => {
