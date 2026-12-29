@@ -4,6 +4,7 @@ import childProcess from "node:child_process";
 import {once} from "node:events";
 import {lstatSync, type Stats} from "node:fs";
 import {join, posix, win32} from "node:path";
+import {promisify} from "node:util";
 import {artifacts, llamaHost, name, sandboxVenv, settings} from "./consts.ts";
 import {interruptWorkspace, monitorGate, requireGate} from "./gate.ts";
 import type {OcProcessInstance} from "./model.ts";
@@ -23,7 +24,11 @@ export function sandboxExists(): boolean {
         throw new Error(`sbx ls failed (${ls.signal ?? ls.status})`);
     }
 
-    return ls.stdout.split("\n").some(line => line.trim() === name);
+    return listedSandbox(ls.stdout);
+}
+
+function listedSandbox(output: string): boolean {
+    return output.split("\n").some(line => line.trim() === name);
 }
 
 /**
@@ -39,29 +44,42 @@ export function asSandboxPath(hostPath: string): string {
     return posix.join("/", root.charAt(0).toLowerCase(), ...parts);
 }
 
-/** Create the sandbox if needed and request access to llama-server before each launch. */
-export function ensureSandbox(): void {
-    const config = loadSettings(); // also when the sandbox exists, so a broken file shows up right away
+/** Keep health checks and the model deadline running during a slow sbx create. */
+export async function prepareSandboxWhileLoading(config: RunnerSettings, signal: AbortSignal): Promise<void> {
+    const exec = promisify(childProcess.execFile);
     try {
-        if (!sandboxExists()) {
-            const created = sbx(buildSbxArgs(config));
-            if (created.status !== 0) {
-                process.exit(created.status);
-            }
-        }
+        const listing = await exec("sbx", ["ls", "--quiet"], {signal});
+        if (listing.stderr) process.stderr.write(listing.stderr);
+        if (listedSandbox(listing.stdout)) return;
 
-        const allowed = sbx(["policy", "allow", "network", "--sandbox", name, llamaHost]);
-        if (allowed.status !== 0) {
-            console.error(`Could not allow llama-server at ${llamaHost} for ${name}.`);
-            process.exit(allowed.status);
-        }
+        signal.throwIfAborted();
+        // Keep setup messages separate from the client's JSON output.
+        const creation = exec("sbx", buildSbxArgs(config), {signal});
+        creation.child?.stdin?.end();
+        creation.child?.stdout?.pipe(process.stderr, {end: false});
+        creation.child?.stderr?.pipe(process.stderr, {end: false});
+        await creation;
     } catch (e) {
-        let message = e;
-        if (e instanceof Error) {
-            message = e.message;
-        }
-        console.error(`Cannot prepare sandbox ${name} with ${settingsFile}: ${message}`);
-        process.exit(1);
+        const message = e instanceof Error ? e.message : e;
+        throw new Error(`Cannot prepare sandbox ${name} with ${settingsFile}: ${message}`);
+    }
+}
+
+/** With a healthy server already running, prepare the sandbox directly. */
+export function ensureSandbox(config = loadSettings()): void {
+    if (!sandboxExists()) {
+        const created = sbx(buildSbxArgs(config));
+        if (created.status !== 0) process.exit(created.status);
+    }
+    allowModelAccess();
+}
+
+/** Grant access only once the server has passed its health and mode checks. */
+export function allowModelAccess(): void {
+    const allowed = sbx(["policy", "allow", "network", "--sandbox", name, llamaHost]);
+    if (allowed.status !== 0) {
+        console.error(`Could not allow llama-server at ${llamaHost} for ${name}.`);
+        process.exit(allowed.status);
     }
 }
 

@@ -15,22 +15,51 @@ const host = "127.0.0.1";
 const logPath = join(root, "llama-server.log");
 
 /** llama-server can spend minutes loading before it starts listening. Serialize that entire window. */
-export async function ensureModelService(vision = false, modelTimeoutMs?: number, revision?: string): Promise<void> {
+export async function ensureModelService(
+    vision = false, modelTimeoutMs?: number, revision?: string, whileLoading?: (signal: AbortSignal) => Promise<void>,
+): Promise<"started" | "reused"> {
     if (await existingServerReady(vision)) {
-        return;
+        return "reused";
     }
     const lock = claimStartup();
     try {
         // Another launch may have finished between the first probe and acquiring the lock.
         if (await existingServerReady(vision)) {
-            return;
+            return "reused";
         }
         const child = await startLlama(vision, revision);
         lock.track(child.pid!);
-        await waitUntilHealthy(child, modelTimeoutMs);
-        if (vision) await checkMode(vision, false);
+        await finishStartup(child, vision, modelTimeoutMs, whileLoading);
+        return "started";
     } finally {
         lock.release();
+    }
+}
+
+/** A failure on either side cancels the other wait. Only the model has a startup deadline. */
+async function finishStartup(
+    child: ChildProcess, vision: boolean, timeoutMs?: number, whileLoading?: (signal: AbortSignal) => Promise<void>,
+) {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    const cancel = () => process.exit(130);
+    process.once("exit", abort);
+    process.once("SIGINT", cancel);
+    process.once("SIGTERM", cancel);
+    try {
+        const ready = async () => {
+            await waitUntilHealthy(child, controller.signal, timeoutMs);
+            if (vision) await checkMode(vision, false);
+            performance.mark("oc:model-ready");
+        };
+        await Promise.all([ready(), whileLoading?.(controller.signal)]);
+        const exit = child.exitCode ?? child.signalCode;
+        if (exit !== null) throw new Error(`llama-server exited (${exit}) during sandbox setup. See ${logPath}`);
+    } finally {
+        process.off("exit", abort);
+        process.off("SIGINT", cancel);
+        process.off("SIGTERM", cancel);
+        abort();
     }
 }
 
@@ -81,9 +110,12 @@ async function checkMode(vision: boolean, existing: boolean): Promise<void> {
 }
 
 /** Resolve true if llama-server's /health endpoint reports ok. */
-async function checkServiceHealth(timeoutMs = 3000): Promise<boolean> {
+async function checkServiceHealth(timeoutMs = 3000, signal?: AbortSignal): Promise<boolean> {
     try {
-        const response = await fetch(`http://${host}:${port}/health`, {signal: AbortSignal.timeout(timeoutMs)});
+        const timeout = AbortSignal.timeout(timeoutMs);
+        const response = await fetch(`http://${host}:${port}/health`, {
+            signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        });
         await response.body?.cancel();
         return response.ok;
     } catch {
@@ -144,19 +176,16 @@ async function startLlama(vision: boolean, revision?: string): Promise<ChildProc
 }
 
 /** Print new log output until llama-server is healthy; exit oc if it dies first. */
-async function waitUntilHealthy(child: ChildProcess, timeoutMs?: number): Promise<void> {
+async function waitUntilHealthy(child: ChildProcess, signal: AbortSignal, timeoutMs?: number): Promise<void> {
     // Only the benchmark supplies a deadline. An ordinary oc launch can download large models.
     const deadline = timeoutMs === undefined ? Infinity : performance.now() + timeoutMs;
     const remaining = () => Math.max(0, Math.ceil(deadline - performance.now()));
     console.log(`Waiting for model... (log: ${logPath})`);
     const log = openSync(logPath, "r");
-    // A detached server does not receive the terminal's Ctrl-C during startup.
-    const cancel = () => process.exit(130);
-    process.once("SIGINT", cancel);
-    process.once("SIGTERM", cancel);
     try {
         let offset = fstatSync(log).size;
-        while (!await checkServiceHealth(Math.min(3000, remaining()))) {
+        while (!await checkServiceHealth(Math.min(3000, remaining()), signal)) {
+            signal.throwIfAborted();
             offset = printNew(log, offset);
             const exit = child.exitCode ?? child.signalCode;
             if (exit !== null) {
@@ -165,12 +194,10 @@ async function waitUntilHealthy(child: ChildProcess, timeoutMs?: number): Promis
             if (remaining() === 0) {
                 throw new Error(`Model startup timed out after ${timeoutMs} ms. See ${logPath}`);
             }
-            await sleep(Math.min(1000, remaining()));
+            await sleep(Math.min(100, remaining()), undefined, {signal});
         }
         printNew(log, offset);
     } finally {
-        process.off("SIGINT", cancel);
-        process.off("SIGTERM", cancel);
         closeSync(log);
     }
 }
